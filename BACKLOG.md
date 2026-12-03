@@ -4,7 +4,7 @@ Goal: `peen` is a standalone local CLI for working with saved `.pen` files from 
 
 ## 0.1.0 release gate
 
-- **First npm publication (maintainer)** — Configure the [GitHub Actions publishing environment](docs/README.md#publishing-from-github-actions) and push the release tag. Verify `npm view peen@0.1.0 version` and render the banner from the published package via both README paths.
+- **First npm publication (maintainer)** — Manually publish `@divlet/peen@0.1.0` from the scoped package commit using an npm account with publish access to `@divlet`. Verify `npm view @divlet/peen@0.1.0 version` and render the banner from the published package via both README paths. Configure [trusted publishing](docs/README.md#publishing-from-github-actions) for subsequent versions.
 
 ## After 0.1.0 (not release gates)
 

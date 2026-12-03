@@ -26,6 +26,8 @@ The test suite uses original fixtures for paged and flat designs, layer queries,
 
 ## Publishing from GitHub Actions
 
-Pull requests and pushes to `main` run the test suite. To publish, the maintainer pushes a stable version tag such as `v0.1.0` on the intended release commit. The tag must match `package.json`. After CI passes on Node.js 22 and 24, `publish.yml` publishes to the public npm registry with provenance. No release archive is kept in the repository.
+The first release of `@divlet/peen` is published manually with `npm publish --access public` from the scoped package commit. This requires publish access to the `@divlet` npm scope.
 
-Configure the GitHub environment `npm` and an [npm trusted publisher](https://docs.npmjs.com/trusted-publishers/) for `llblab/peen`, workflow `publish.yml`, environment `npm`, with direct publish permission. Restrict release tags and environment approvals to maintainers. If npm requires the package to exist before trust can be configured, use a short-lived granular **environment secret** `NPM_BOOTSTRAP_TOKEN` authorized to create the public package and bypass publishing 2FA for the first release only. Then configure trust, delete the secret and revoke the token. Verify the published version with `npm view peen version`.
+Pull requests and pushes to `main` run the test suite. For subsequent releases, the maintainer pushes a stable version tag on the intended release commit. The tag must match `package.json`. After CI passes on Node.js 22 and 24, `publish.yml` publishes to the public npm registry with provenance. No release archive is kept in the repository.
+
+Configure the GitHub environment `npm` and an [npm trusted publisher](https://docs.npmjs.com/trusted-publishers/) for `llblab/peen`, workflow `publish.yml`, environment `npm`, with direct publish permission. Restrict release tags and environment approvals to maintainers. Verify the published version with `npm view @divlet/peen version`.

@@ -7,28 +7,28 @@ compatibility: Requires terminal access, Node.js 22+ and npm with npx.
 
 # Work with local `.pen` designs
 
-Run the CLI directly with `npx --yes peen` from the project or scratch directory. If needed, check it with `npx --yes peen --version`. `npx` fetches the package from npm if it is not cached; no global CLI install or project dependency is needed. If npm cannot resolve the package, report the error rather than dumping the entire `.pen` JSON into context.
+Run the CLI directly with `npx --yes @divlet/peen` from the project or scratch directory. If needed, check it with `npx --yes @divlet/peen --version`. `npx` fetches the package from npm if it is not cached; no global CLI install or project dependency is needed. If npm cannot resolve the package, report the error rather than dumping the entire `.pen` JSON into context.
 
 ## Analyze only what you need
 
-1. Use the saved file the user named. If they provided a layer ID from PEN, start with `npx --yes peen get design.pen --id <id> --depth 0`. `peen` cannot see current selection or unsaved edits in PEN.
-2. Otherwise, start with `npx --yes peen pages design.pen`, then `npx --yes peen search design.pen --page <page-id> --name Checkout --type frame --limit 10`. Add `--offset` from `nextOffset` to page through results. If multiple layers plausibly match, use page, ancestor and bounds information or ask which one.
-3. Inspect the chosen layer with `npx --yes peen get design.pen --id <id> --depth 2 --limit 30`. `props` holds a bounded projection of authored properties; `bounds` shows approximate page-space position and size. Reread individual child IDs when nodes were omitted. Use `--instances` to inspect rendered component children; deeper overrides and variant behavior can differ from PEN.
-4. Run `npx --yes peen render design.pen --id <id> --out frame.png` and inspect the image. The command returns the file path and warnings. Use a fresh output path. For visual parity, prefer a designer-provided reference image when unsupported effects, icons, fonts or complex instances affect the result.
+1. Use the saved file the user named. If they provided a layer ID from PEN, start with `npx --yes @divlet/peen get design.pen --id <id> --depth 0`. `peen` cannot see current selection or unsaved edits in PEN.
+2. Otherwise, start with `npx --yes @divlet/peen pages design.pen`, then `npx --yes @divlet/peen search design.pen --page <page-id> --name Checkout --type frame --limit 10`. Add `--offset` from `nextOffset` to page through results. If multiple layers plausibly match, use page, ancestor and bounds information or ask which one.
+3. Inspect the chosen layer with `npx --yes @divlet/peen get design.pen --id <id> --depth 2 --limit 30`. `props` holds a bounded projection of authored properties; `bounds` shows approximate page-space position and size. Reread individual child IDs when nodes were omitted. Use `--instances` to inspect rendered component children; deeper overrides and variant behavior can differ from PEN.
+4. Run `npx --yes @divlet/peen render design.pen --id <id> --out frame.png` and inspect the image. The command returns the file path and warnings. Use a fresh output path. For visual parity, prefer a designer-provided reference image when unsupported effects, icons, fonts or complex instances affect the result.
 
-For implementation assets, run `npx --yes peen assets design.pen --id <frame-id>` to list image and icon references. Add `--out <new-folder>` to extract them, or `--key <key>` to pick one. Use `npx --yes peen render design.pen --id <vector-id> --out layer.svg` for a styled vector layer. Remote files are not fetched. If a fill is missing from a preview, check the render warning and its entry in `npx --yes peen assets`: even an extractable original can be unrenderable (e.g. an SVG with external resources).
+For implementation assets, run `npx --yes @divlet/peen assets design.pen --id <frame-id>` to list image and icon references. Add `--out <new-folder>` to extract them, or `--key <key>` to pick one. Use `npx --yes @divlet/peen render design.pen --id <vector-id> --out layer.svg` for a styled vector layer. Remote files are not fetched. If a fill is missing from a preview, check the render warning and its entry in `npx --yes @divlet/peen assets`: even an extractable original can be unrenderable (e.g. an SVG with external resources).
 
 For transferring the design into an existing project, use [guide/design-to-code.md](guide/design-to-code.md). The app’s components, tokens and interaction rules are the implementation source of truth; the layout and visual evidence come from the design.
 
 ## Edit only on request
 
-Use `npx --yes peen edit design.pen --script changes.js --out revised.pen`. See [The execute API](#the-execute-api) for scripting and [.pen node reference](#pen-node-reference) for document fields. The source file is not changed and an existing output is never overwritten. Save in the input folder to keep relative assets available, or move the assets alongside the new file. Verify the resulting file with a fresh `get` and `render`.
+Use `npx --yes @divlet/peen edit design.pen --script changes.js --out revised.pen`. See [The execute API](#the-execute-api) for scripting and [.pen node reference](#pen-node-reference) for document fields. The source file is not changed and an existing output is never overwritten. Save in the input folder to keep relative assets available, or move the assets alongside the new file. Verify the resulting file with a fresh `get` and `render`.
 
-For a runnable, offline example that creates a design from scratch, see [guide/landing-page.md](guide/landing-page.md). Bundled references are also available with `npx --yes peen skill <relative-path>`.
+For a runnable, offline example that creates a design from scratch, see [guide/landing-page.md](guide/landing-page.md). Bundled references are also available with `npx --yes @divlet/peen skill <relative-path>`.
 
 ## The execute API
 
-`npx --yes peen edit [source.pen] --script changes.js --out new.pen` runs one synchronous JavaScript snippet in QuickJS/Wasm without Node APIs. `--script -` reads stdin. Fix a failing script and rerun the command; there is no persistent CLI session. Failure does not create a design file. The JSON response includes printed text, warnings, and the name/ID pairs of the nodes created.
+`npx --yes @divlet/peen edit [source.pen] --script changes.js --out new.pen` runs one synchronous JavaScript snippet in QuickJS/Wasm without Node APIs. `--script -` reads stdin. Fix a failing script and rerun the command; there is no persistent CLI session. Failure does not create a design file. The JSON response includes printed text, warnings, and the name/ID pairs of the nodes created.
 - Treat warnings as evidence to check, especially for missing text fills and unsupported rendering features. Use `ctx.problems` to find overflow.
 
 ### Functions
@@ -159,7 +159,7 @@ Reference a variable with `"$name"`. Names must not start with `$`.
 
 ### Output
 
-After a successful edit, use `npx --yes peen render new.pen --id <id> --out preview.png` or another supported file extension. A page ID exports the whole page. Snippet `TakeScreenshot()` does not deliver images through `npx --yes peen edit`; use the separate render command.
+After a successful edit, use `npx --yes @divlet/peen render new.pen --id <id> --out preview.png` or another supported file extension. A page ID exports the whole page. Snippet `TakeScreenshot()` does not deliver images through `npx --yes @divlet/peen edit`; use the separate render command.
 
 ### FindEmptySpace
 
@@ -172,7 +172,7 @@ Pages search to the side of their content; a node searches next to itself. Retur
 
 ### Assets
 
-`npx --yes peen edit` does not expose `ReadAsset`, `WriteAsset`, `EditAsset`, or `Export()` to scripts. Manage project assets separately and use `npx --yes peen render` for exports.
+`npx --yes @divlet/peen edit` does not expose `ReadAsset`, `WriteAsset`, `EditAsset`, or `Export()` to scripts. Manage project assets separately and use `npx --yes @divlet/peen render` for exports.
 
 ### Errors, warnings, limits
 
@@ -296,7 +296,7 @@ of them:
 { "type": "image", "url": "./images/hero.png", "mode": "cover", "opacity": 1 }
 ```
 
-Local raster and static SVG fills render from paths relative to the `.pen` file or from supported base64 data URIs. Use simple vectors and local `#id` references; stylesheets, external resources, scripts, filters and masks are not supported in SVG fills. If a fill is skipped, inspect the layer warning and `npx --yes peen assets` (`renderable`, `renderReason` or `reason`).
+Local raster and static SVG fills render from paths relative to the `.pen` file or from supported base64 data URIs. Use simple vectors and local `#id` references; stylesheets, external resources, scripts, filters and masks are not supported in SVG fills. If a fill is skipped, inspect the layer warning and `npx --yes @divlet/peen assets` (`renderable`, `renderReason` or `reason`).
 
 Unsupported in renders (warned, not fatal): `mesh_gradient`, `shader` fills,
 `background_blur`, shader effects, `angular` gradients (drawn radial).

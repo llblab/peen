@@ -54,6 +54,3 @@ jobs:
           package-manager-cache: false
       - name: Publish to npm
         run: npm publish --provenance --access public --ignore-scripts
-        env:
-          # Optional for first publication only; subsequent releases use OIDC.
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_BOOTSTRAP_TOKEN }}

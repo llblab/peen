@@ -35,8 +35,9 @@ test("replay the bundled landing-page shell walkthrough", async (t) => {
   // Give npx the unpublished project as a local package, not a CLI on PATH.
   const modules = path.join(dir, "node_modules");
   fs.mkdirSync(path.join(modules, ".bin"), { recursive: true });
-  fs.symlinkSync(path.resolve(path.dirname(bin), ".."), path.join(modules, "peen"));
-  fs.symlinkSync("../peen/bin/peen.mjs", path.join(modules, ".bin", "peen"));
+  fs.mkdirSync(path.join(modules, "@divlet"));
+  fs.symlinkSync(path.resolve(path.dirname(bin), ".."), path.join(modules, "@divlet", "peen"));
+  fs.symlinkSync("../@divlet/peen/bin/peen.mjs", path.join(modules, ".bin", "peen"));
   const out = execFileSync("bash", ["-c", block], { cwd: dir, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: 15000, env: { ...process.env, npm_config_offline: "true", npm_config_cache: path.join(dir, "cache") } });
   assert.doesNotMatch(out, /error:|warnings:/i);
   const [edit, pages, search, render] = out.trim().split("\n").map(JSON.parse);

@@ -2,6 +2,7 @@
 
 ## 0.1.0
 
+- The npm package is `@divlet/peen`; its terminal command is `peen`.
 - Install `peen-bootstrap` from the repository to teach an agent to work with saved `.pen` files. The agent runs the standalone npm CLI through `npx`, without a global install. No MCP server, built-in model client, or GUI is required.
 - Editable project banner and matching Peen render in `artifacts/`. GitHub Actions tests pull requests and publishes matching stable version tags to npm after CI passes.
 - Bounded JSON inspection for pages, search and layer IDs, including ancestry, approximate layout bounds and basic component instances.

@@ -14,7 +14,7 @@ Any agent that can load a `SKILL.md` and run shell commands can use [peen-bootst
 npx skills add llblab/peen --skill peen-bootstrap --global
 ```
 
-If your agent isn’t listed by the installer, add the `skills/peen-bootstrap/` directory using its usual skill loader. The skill teaches it to run `npx --yes peen` in a terminal with Node.js 22+ and npm. For example:
+If your agent isn’t listed by the installer, add the `skills/peen-bootstrap/` directory using its usual skill loader. The skill teaches it to run `npx --yes @divlet/peen` in a terminal with Node.js 22+ and npm. For example:
 
 > Find the Peen banner in `example.pen`. Render it as a PNG and tell me which layer holds the command shown at the bottom. Leave the design unchanged.
 
@@ -25,7 +25,7 @@ No global CLI install, agent extension, or PEN account is needed. The first run 
 With Node.js 22+ and npm, install the CLI directly:
 
 ```sh
-npm install -g peen
+npm install -g @divlet/peen
 ```
 
 Save the [banner source](artifacts/example.pen) as `example.pen` in a writable directory, then try:
@@ -36,7 +36,7 @@ peen get example.pen --id banner --depth 0
 peen render example.pen --id banner --out banner-preview.png
 ```
 
-`search` returns the layer ID and its path; `get` shows the saved properties alongside the calculated bounds. If you prefer a one-off run, use `npx --yes peen` in place of `peen`. Run `peen --help` for the full command list.
+`search` returns the layer ID and its path; `get` shows the saved properties alongside the calculated bounds. If you prefer a one-off run, use `npx --yes @divlet/peen` in place of `peen`. Run `peen --help` for the full command list.
 
 Peen only sees what was saved to disk. Previews can differ from PEN, especially with missing fonts or nested components. Check the render warnings before using a preview as a reference. Edits require a new output path.
 

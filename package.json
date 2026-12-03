@@ -1,5 +1,6 @@
 {
-  "name": "peen",
+  "name": "@divlet/peen",
+  "publishConfig": { "access": "public" },
   "version": "0.1.0",
   "description": "Local CLI and agent skill for inspecting, rendering and editing .pen design files",
   "license": "MIT",

@@ -29,7 +29,8 @@ function fixture(t) {
 }
 
 test("peen is discoverable without legacy transports or provider commands", () => {
-  assert.equal(pkg.name, "peen");
+  assert.equal(pkg.name, "@divlet/peen");
+  assert.deepEqual(pkg.bin, { peen: "bin/peen.mjs" });
   assert.equal(cli("--version").stdout.trim(), pkg.version);
   for (const command of ["pages", "search", "get", "render", "edit", "skill"]) assert.match(cli("--help").stdout, new RegExp(`peen ${command} `));
   for (const command of ["mcp", "login", "interactive"]) assert.match(cli(command).stderr, /unknown command/);
