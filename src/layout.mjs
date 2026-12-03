@@ -1,0 +1,422 @@
+// Layout engine: resolves sizing (fit_content / fill_container), flex positioning,
+// text wrapping and produces a positioned tree used by the renderer and by Get().
+import { expandNode, resolveRefTarget, resolveVariables, themeContext } from "./doc.mjs";
+import { measureText, lineHeightPx, wrapText, textWidth } from "./metrics.mjs";
+
+function num(value, fallback = 0) {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+export function parseSizing(value) {
+  if (value == null) return { mode: "auto" };
+  if (typeof value === "number") return { mode: "fixed", value };
+  const str = String(value).trim();
+  const fill = /^fill_container\s*(?:\(\s*(-?[\d.]+)\s*\))?$/i.exec(str);
+  if (fill) return { mode: "fill", fallback: fill[1] === undefined ? undefined : Number(fill[1]) };
+  const fit = /^fit_content\s*(?:\(\s*(-?[\d.]+)\s*\))?$/i.exec(str);
+  if (fit) return { mode: "fit", fallback: fit[1] === undefined ? undefined : Number(fit[1]) };
+  const n = Number(str);
+  if (Number.isFinite(n)) return { mode: "fixed", value: n };
+  return { mode: "auto" };
+}
+
+export function paddingOf(node) {
+  const p = node.padding;
+  if (p == null) return { top: 0, right: 0, bottom: 0, left: 0 };
+  if (typeof p === "number" || typeof p === "string") {
+    const v = num(p, 0);
+    return { top: v, right: v, bottom: v, left: v };
+  }
+  if (Array.isArray(p)) {
+    if (p.length === 2) return { top: num(p[0]), right: num(p[1]), bottom: num(p[0]), left: num(p[1]) };
+    if (p.length === 4) return { top: num(p[0]), right: num(p[1]), bottom: num(p[2]), left: num(p[3]) };
+    if (p.length === 1) {
+      const v = num(p[0]);
+      return { top: v, right: v, bottom: v, left: v };
+    }
+  }
+  return { top: 0, right: 0, bottom: 0, left: 0 };
+}
+
+function isHidden(node) {
+  return node.enabled === false;
+}
+
+function visibleChildren(node) {
+  return (node.children ?? []).filter((child) => child && !isHidden(child));
+}
+
+/** Expand refs (component instances) into positioned-able subtrees. */
+export function expandForLayout(doc, node, theme, warnings, budget = { nodes: 0 }, refs = [], depth = 0) {
+  if (!node || typeof node !== "object" || isHidden(node)) return null;
+  if (++budget.nodes > 10000 || depth > 96) throw new Error("layout exceeds the expanded document limit");
+  if (node.type === "ref") {
+    const target = resolveRefTarget(doc, node);
+    if (!target || refs.includes(target.id)) {
+      warnings?.add(`unresolved or cyclic component "${node.ref}" skipped`);
+      return null;
+    }
+    return expandForLayout(doc, expandNode(doc, node), theme, warnings, budget, [...refs, target.id], depth + 1);
+  }
+  const localTheme = themeContext(theme, node.theme);
+  const { children, ...props } = node;
+  const out = resolveVariables(doc, props, localTheme);
+  if (node.__instanceOf) out.__instanceOf = node.__instanceOf;
+  if (isHidden(out)) return null;
+  // Older .pen canvases used structured strokes and icon_font nodes.
+  if (out.stroke && typeof out.stroke === "object" && !Array.isArray(out.stroke) && Object.hasOwn(out.stroke, "fill")) {
+    const { fill, thickness, align, cap, join, dash } = out.stroke;
+    out.stroke = fill;
+    out.strokeWidth ??= thickness;
+    out.strokeAlignment ??= align;
+    out.strokeLinecap ??= cap;
+    out.strokeLinejoin ??= join;
+    out.strokeDash ??= dash;
+  }
+  if (out.type === "icon_font") {
+    out.type = "icon";
+    out.icon = out.iconFontName;
+    out.library = out.iconFontFamily;
+  }
+  if (Array.isArray(children)) {
+    out.children = children.map((child) => expandForLayout(doc, child, localTheme, warnings, budget, refs, depth + 1)).filter(Boolean);
+  }
+  return out;
+}
+
+const SHAPES = new Set(["rectangle", "ellipse", "path", "polygon", "note", "icon", "browser", "script"]);
+
+function textSizing(node, avail) {
+  const growth = node.textGrowth ?? "auto";
+  const style = {
+    fontFamily: node.fontFamily,
+    fontSize: node.fontSize,
+    fontWeight: node.fontWeight,
+    letterSpacing: node.letterSpacing,
+    lineHeight: node.lineHeight,
+  };
+  const content = node.content == null ? "" : String(node.content);
+  const wSpec = parseSizing(node.width);
+  const hSpec = parseSizing(node.height);
+
+  let wrapWidth = null;
+  if (growth !== "auto") {
+    if (wSpec.mode === "fixed") wrapWidth = wSpec.value;
+    else if (wSpec.mode === "fill" && avail.width != null) wrapWidth = avail.width;
+    else wrapWidth = avail.width ?? null;
+  }
+  const measured = measureText(content, style, growth === "auto" ? null : wrapWidth);
+  let width = growth === "auto" ? measured.width : wrapWidth ?? measured.width;
+  if (wSpec.mode === "fixed" && growth !== "auto") width = wSpec.value;
+  if (wSpec.mode === "fill" && avail.width != null) {
+    width = avail.width;
+    if (growth !== "auto") {
+      const re = measureText(content, style, width);
+      return { width, height: growth === "fixed-width-height" ? (hSpec.mode === "fixed" ? hSpec.value : re.height) : re.height, measured: re };
+    }
+  }
+  let height = measured.height;
+  if (growth === "fixed-width-height" && hSpec.mode === "fixed") height = hSpec.value;
+  return { width, height, measured };
+}
+
+/** Size of a node given the box available from its parent. */
+export function measure(node, avail = {}) {
+  if (!node) return { width: 0, height: 0 };
+  if (node.type === "text") {
+    const sized = textSizing(node, avail);
+    return { width: sized.width, height: sized.height, text: sized };
+  }
+  const wSpec = parseSizing(node.width);
+  const hSpec = parseSizing(node.height);
+  const canHaveChildren = Array.isArray(node.children) && (node.type === "frame" || node.type === "group" || node.type === "variants" || node.type === "page");
+  if (!canHaveChildren) {
+    return {
+      width: resolveAxis(wSpec, avail.width, 0),
+      height: resolveAxis(hSpec, avail.height, 0),
+    };
+  }
+  const layout = node.type === "group" ? "none" : node.layout ?? "horizontal";
+  const pad = layout === "none" ? { top: 0, right: 0, bottom: 0, left: 0 } : paddingOf(node);
+  const kids = visibleChildren(node);
+  const gap = num(node.gap, 0);
+
+  if (layout === "none") {
+    let maxW = 0;
+    let maxH = 0;
+    for (const child of kids) {
+      const size = measure(child, { width: undefined, height: undefined });
+      maxW = Math.max(maxW, num(child.x, 0) + size.width);
+      maxH = Math.max(maxH, num(child.y, 0) + size.height);
+    }
+    return {
+      width: resolveAxis(wSpec, avail.width, maxW),
+      height: resolveAxis(hSpec, avail.height, maxH),
+    };
+  }
+
+  const horizontal = layout === "horizontal";
+  // Cross availability is known as soon as the own cross size is.
+  const ownCrossFixed = horizontal ? hSpec : wSpec;
+  const crossAvail = ownCrossFixed.mode === "fixed" ? ownCrossFixed.value - (horizontal ? pad.top + pad.bottom : pad.left + pad.right)
+    : ownCrossFixed.mode === "fill" && (horizontal ? avail.height : avail.width) != null
+      ? (horizontal ? avail.height : avail.width) - (horizontal ? pad.top + pad.bottom : pad.left + pad.right)
+      : undefined;
+
+  let totalMain = 0;
+  let maxCross = 0;
+  let count = 0;
+  for (const child of kids) {
+    const absolute = child.layoutPosition === "absolute";
+    const childAvail = horizontal ? { width: undefined, height: crossAvail } : { width: crossAvail, height: undefined };
+    const size = measure(child, childAvail);
+    if (absolute) continue;
+    count++;
+    totalMain += horizontal ? size.width : size.height;
+    maxCross = Math.max(maxCross, horizontal ? size.height : size.width);
+  }
+  const mainWithGaps = totalMain + Math.max(0, count - 1) * gap;
+  const padMain = horizontal ? pad.left + pad.right : pad.top + pad.bottom;
+  const padCross = horizontal ? pad.top + pad.bottom : pad.left + pad.right;
+  const mainSpec = horizontal ? wSpec : hSpec;
+  const mainFit = mainWithGaps + padMain;
+  const crossFit = maxCross + padCross;
+  const width = horizontal
+    ? resolveAxis(wSpec, avail.width, mainFit)
+    : resolveAxis(wSpec, avail.width, crossFit);
+  const height = horizontal
+    ? resolveAxis(hSpec, avail.height, crossFit)
+    : resolveAxis(hSpec, avail.height, mainFit);
+  return { width, height };
+}
+
+function resolveAxis(spec, avail, fit) {
+  if (spec.mode === "fixed") return spec.value;
+  if (spec.mode === "fill") return avail ?? spec.fallback ?? 0;
+  if (spec.mode === "fit") return fit > 0 ? fit : (spec.fallback ?? 0);
+  return fit; // auto behaves like fit_content
+}
+
+/**
+ * Build a positioned tree.
+ * LayoutNode = { node, x, y, width, height, children[], absX, absY, depth, index, pageId }
+ */
+export function layoutTree(node, avail = {}, bounds = { width: undefined, height: undefined }, warnings) {
+  if (!node) return null;
+  if (node.type === "text") {
+    const sizing = textSizing(node, avail);
+    const style = {
+      fontFamily: node.fontFamily,
+      fontSize: node.fontSize,
+      fontWeight: node.fontWeight,
+      letterSpacing: node.letterSpacing,
+      lineHeight: node.lineHeight,
+    };
+    const growth = node.textGrowth ?? "auto";
+    const wrapWidth = growth === "auto" ? null : sizing.width;
+    const lines = wrapText(String(node.content ?? ""), wrapWidth, style);
+    return {
+      node,
+      x: 0, y: 0,
+      width: sizing.width,
+      height: sizing.height,
+      children: [],
+      text: { lines, lineHeight: lineHeightPx(style), width: sizing.width },
+    };
+  }
+
+  const size = measure(node, avail);
+  const canHaveChildren = Array.isArray(node.children) && (node.type === "frame" || node.type === "group" || node.type === "variants" || node.type === "page");
+  const ln = { node, x: 0, y: 0, width: size.width, height: size.height, children: [] };
+  if (!canHaveChildren) return ln;
+
+  const layout = node.type === "group" ? "none" : node.layout ?? "horizontal";
+  const kids = visibleChildren(node);
+  const gap = num(node.gap, 0);
+
+  if (layout === "none") {
+    for (const [index, child] of kids.entries()) {
+      const absolute = child.layoutPosition === "absolute";
+      const childSize = measure(child, { width: undefined, height: undefined });
+      const placed = layoutTree(child, { width: undefined, height: undefined }, bounds, warnings);
+      if (!placed) continue;
+      placed.x = num(child.x, 0);
+      placed.y = num(child.y, 0);
+      placed.width = childSize.width;
+      placed.height = childSize.height;
+      placed.index = index;
+      placed.absolute = absolute;
+      ln.children.push(placed);
+    }
+    return ln;
+  }
+
+  const horizontal = layout === "horizontal";
+  const pad = paddingOf(node);
+  const innerW = Math.max(0, ln.width - pad.left - pad.right);
+  const innerH = Math.max(0, ln.height - pad.top - pad.bottom);
+  const innerMain = horizontal ? innerW : innerH;
+  const innerCross = horizontal ? innerH : innerW;
+
+  const entries = kids.map((child, index) => {
+    const absolute = child.layoutPosition === "absolute";
+    const mainSpec = parseSizing(horizontal ? child.width : child.height);
+    const crossSpec = parseSizing(horizontal ? child.height : child.width);
+    const childAvail = horizontal
+      ? { width: mainSpec.mode === "fill" ? undefined : undefined, height: innerCross }
+      : { width: innerCross, height: undefined };
+    const size = measure(child, childAvail);
+    return { child, index, absolute, mainSpec, crossSpec, size, placed: null };
+  });
+
+  const flow = entries.filter((e) => !e.absolute);
+  const fixedMain = flow.reduce((sum, e) => sum + (e.mainSpec.mode === "fill" ? 0 : (horizontal ? e.size.width : e.size.height)), 0);
+  const gaps = Math.max(0, flow.length - 1) * gap;
+  const freeMain = innerMain - fixedMain - gaps;
+  const fillers = flow.filter((e) => e.mainSpec.mode === "fill").length;
+  const fillMain = fillers > 0 ? Math.max(0, freeMain / fillers) : 0;
+
+  let totalMain = 0;
+  for (const entry of flow) {
+    entry.main = entry.mainSpec.mode === "fill" ? fillMain : (horizontal ? entry.size.width : entry.size.height);
+    entry.cross = entry.crossSpec.mode === "fill" ? innerCross : (horizontal ? entry.size.height : entry.size.width);
+    totalMain += entry.main;
+  }
+
+  const justify = node.justifyContent ?? "start";
+  const remaining = innerMain - totalMain - gaps;
+  let cursor = 0;
+  let spacing = 0;
+  if (justify === "center") cursor = remaining / 2;
+  else if (justify === "end") cursor = remaining;
+  else if (justify === "space_between") spacing = flow.length > 1 ? remaining / (flow.length - 1) : 0;
+  else if (justify === "space_around") {
+    spacing = flow.length > 0 ? remaining / flow.length : 0;
+    cursor = spacing / 2;
+  }
+
+  const align = node.alignItems ?? "start";
+  for (const entry of flow) {
+    const childAvail = horizontal
+      ? { width: entry.main, height: innerCross }
+      : { width: innerCross, height: entry.main };
+    const placed = layoutTree(entry.child, childAvail, bounds, warnings);
+    if (!placed) continue;
+    placed.width = horizontal ? entry.main : entry.cross;
+    placed.height = horizontal ? entry.cross : entry.main;
+    let crossPos = 0;
+    if (align === "center") crossPos = (innerCross - entry.cross) / 2;
+    else if (align === "end") crossPos = innerCross - entry.cross;
+    if (horizontal) {
+      placed.x = pad.left + cursor;
+      placed.y = pad.top + crossPos;
+    } else {
+      placed.x = pad.left + crossPos;
+      placed.y = pad.top + cursor;
+    }
+    placed.index = entry.index;
+    ln.children.push(placed);
+    cursor += entry.main + gap + spacing;
+  }
+
+  for (const entry of entries.filter((e) => e.absolute)) {
+    const placed = layoutTree(entry.child, { width: innerW, height: innerH }, bounds, warnings);
+    if (!placed) continue;
+    placed.x = num(entry.child.x, 0);
+    placed.y = num(entry.child.y, 0);
+    placed.index = entry.index;
+    placed.absolute = true;
+    ln.children.push(placed);
+  }
+  return ln;
+}
+
+/** Annotate the tree with absolute coordinates, depth and clipping problems. */
+export function annotate(root, pageId, bounds = { width: undefined, height: undefined }) {
+  const problems = new Map();
+
+  const visit = (ln, offsetX, offsetY, depth, parent, index) => {
+    ln.absX = offsetX + ln.x;
+    ln.absY = offsetY + ln.y;
+    ln.depth = depth;
+    ln.parent = parent ?? null;
+    ln.index = index ?? ln.index ?? 0;
+    ln.pageId = pageId;
+    ln.bounds = { x: ln.absX, y: ln.absY, width: ln.width, height: ln.height };
+    if (parent) {
+      const pb = parent;
+      const outside = ln.absX < pb.absX - 0.5 || ln.absY < pb.absY - 0.5 ||
+        ln.absX + ln.width > pb.absX + pb.width + 0.5 ||
+        ln.absY + ln.height > pb.absY + pb.height + 0.5;
+      if (outside) {
+        const fully = ln.absX + ln.width <= pb.absX || ln.absY + ln.height <= pb.absY ||
+          ln.absX >= pb.absX + pb.width || ln.absY >= pb.absY + pb.height;
+        problems.set(ln.node.id, fully ? "fully clipped" : "partially clipped");
+      }
+    }
+    for (const [i, child] of (ln.children ?? []).entries()) {
+      visit(child, ln.absX, ln.absY, depth + 1, ln, i);
+    }
+  };
+  visit(root, 0, 0, -1, null, 0);
+  return { root, problems };
+}
+
+/** Layout a whole document: one positioned tree per page. */
+export function layoutDocument(doc, { warnings = new Set() } = {}) {
+  const pages = [];
+  const budget = { nodes: 0 };
+  for (const page of doc.children ?? []) {
+    const expanded = expandForLayout(doc, page, doc.__docTheme ?? {}, warnings, budget);
+    if (!expanded) continue;
+    const pageNode = { ...expanded, type: "frame", layout: "none", __isPage: true };
+    const kids = pageNode.children ?? [];
+    let maxW = 0;
+    let maxH = 0;
+    const positioned = [];
+    for (const [index, child] of kids.entries()) {
+      const placed = layoutTree(child, { width: undefined, height: undefined }, {}, warnings);
+      if (!placed) continue;
+      placed.x = num(child.x, 0);
+      placed.y = num(child.y, 0);
+      placed.index = index;
+      positioned.push(placed);
+      maxW = Math.max(maxW, placed.x + placed.width);
+      maxH = Math.max(maxH, placed.y + placed.height);
+    }
+    const root = {
+      node: pageNode,
+      x: 0,
+      y: 0,
+      width: Math.max(0, maxW),
+      height: Math.max(0, maxH),
+      children: positioned,
+    };
+    const { problems } = annotate(root, page.id, { width: root.width, height: root.height });
+    pages.push({
+      id: page.id,
+      name: page.name ?? "Page",
+      root,
+      width: root.width,
+      height: root.height,
+      problems,
+    });
+  }
+  return { pages, warnings };
+}
+
+export function* layoutEntries(root, instance = null) {
+  if (!root) return;
+  const id = instance ? `${instance}/${root.node.id}` : root.node.id;
+  yield [id, root];
+  const prefix = root.node.__instanceOf ? id : instance;
+  for (const child of root.children ?? []) yield* layoutEntries(child, prefix);
+}
+
+export function findLayoutNode(root, id) {
+  for (const [key, node] of layoutEntries(root)) if (key === id) return node;
+  return null;
+}
+
+export { textWidth };
