@@ -158,7 +158,7 @@ export function expandNode(doc, node) {
   if (node.type !== "ref") return cloneKeepIds(node);
   const resolved = resolveRefTarget(doc, node);
   if (!resolved) return { ...cloneKeepIds({ ...node, type: "frame" }), children: [] };
-  return applyRefOverrides(doc, node, resolved, undefined);
+  return applyRefOverrides(node, resolved);
 }
 
 /** Pick the component a ref points at (handles `variants` nodes). */
@@ -180,7 +180,7 @@ export function resolveRefTarget(doc, refNode) {
 }
 
 /** Component subtree as an instance: ids kept, overrides from the ref applied. */
-export function applyRefOverrides(doc, refNode, component, basePath) {
+function applyRefOverrides(refNode, component) {
   const root = cloneKeepIds(component);
   const overrides = refNode.descendants ?? {};
   const selfProps = {};
@@ -197,36 +197,35 @@ export function applyRefOverrides(doc, refNode, component, basePath) {
 
   // Override keys are component descendant ids or id paths ("inner/child").
   for (const [key, override] of Object.entries(overrides)) {
-    const target = findByKeyPath(root, key, doc);
-    if (target) applyOverrideToNode(doc, target, override);
+    applyDescendantOverride(root, key, override);
   }
   markInstanceTree(root, refNode.id);
   return root;
 }
 
-function applyOverrideToNode(doc, target, override) {
+function applyDescendantOverride(root, key, override) {
   if (!override || typeof override !== "object") return;
-  if (override.type) {
-    const replacement = cloneKeepIds(override);
-    for (const key of Object.keys(target)) delete target[key];
-    Object.assign(target, replacement);
-  } else {
-    Object.assign(target, cloneKeepIds(override));
-  }
-}
-
-function findByKeyPath(root, key, doc) {
   const segments = key.split("/");
-  let node = root;
-  for (const segment of segments) {
-    if (!node) return null;
-    const direct = node.id === segment ? node : null;
-    if (direct) { node = direct; continue; }
-    const child = findNode(node, segment);
-    if (!child) return null;
-    node = child;
+  let target = root;
+  for (const [i, segment] of segments.entries()) {
+    if (target.type === "ref") {
+      // Let the nested ref resolve its own component (and variant) when expanded.
+      const remaining = segments.slice(i).join("/");
+      const descendants = target.descendants ?? {};
+      const previous = Object.hasOwn(descendants, remaining) ? descendants[remaining] : undefined;
+      const patch = cloneKeepIds(override);
+      target.descendants = { ...descendants, [remaining]: patch.type ? patch : { ...previous, ...patch } };
+      return;
+    }
+    if (target.id !== segment) target = findNode(target, segment);
+    if (!target) return;
   }
-  return node;
+  const patch = cloneKeepIds(override);
+  if (patch.type) {
+    patch.id ??= target.id;
+    for (const prop of Object.keys(target)) delete target[prop];
+  }
+  Object.assign(target, patch);
 }
 
 function markInstanceTree(node, rootId, pathParts = []) {

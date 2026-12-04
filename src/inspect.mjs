@@ -76,7 +76,7 @@ export function inspect(session, { id, depth, limit, instances }) {
   const rootRow = row ?? instanceRoot;
   const ancestors = [];
   for (let current = row?.parent ?? instanceRoot; current; current = current.parent) ancestors.unshift(label(current.node));
-  const page = rootRow && session.page(rootRow.pageId);
+  const page = rootRow && session.layoutFor(id).pages[0];
   const layout = new Map(layoutEntries(page?.root));
   let remaining = limit;
   const budget = { left: 180, truncated: false };

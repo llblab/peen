@@ -101,6 +101,25 @@ test("png, jpeg, webp, svg, pdf and html exports write usable files", async () =
   assert.match(fs.readFileSync(tw[0], "utf8"), /class="absolute/);
 });
 
+test("HTML exports blur the backdrop of glass panels, not their content", async () => {
+  const { session, dir } = await scene(`
+    p=Pages()[0].id
+    Insert(p,{type:"rectangle",width:100,height:100,fill:"#f00"})
+    panel=Insert(p,{type:"frame",name:"Glass",x:40,y:20,width:50,height:50,cornerRadius:8,
+      fill:"#ffffff55",effect:[{type:"background_blur",radius:80,enabled:false},{type:"background_blur",radius:12}]})
+    Insert(panel,{type:"text",content:"Sharp text",fill:"#fff",fontSize:14,effect:{type:"background_blur",radius:0}})
+  `);
+  for (const format of ["html-css", "html-tailwind"]) {
+    const [file] = await session.exportNodes(["page"], format, path.join(dir, `${format}.html`));
+    const html = fs.readFileSync(file, "utf8");
+    assert.match(html, /data-name="Glass"[^>]*[";]backdrop-filter:blur\(12px\)/);
+    assert.equal(html.match(/backdrop-filter:/g)?.length, 1);
+    const label = html.match(/<div[^>]*>Sharp text<\/div>/)?.[0];
+    assert.match(label, /color:rgb\(255,255,255\)|text-\[rgb\(255,255,255\)\]/);
+    assert.match(label, /font-size:14px|text-\[14px\]/);
+  }
+});
+
 test("exporting a single node uses the node box", async () => {
   const { session, dir } = await scene(`
     p=Pages()[0].id

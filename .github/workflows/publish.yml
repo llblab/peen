@@ -35,22 +35,100 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     environment: npm
+    concurrency:
+      group: publish-${{ github.ref_name }}
+      cancel-in-progress: false
     permissions:
-      contents: read
+      contents: write
       id-token: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Check stable tag against package version
-        shell: bash
-        run: |
-          version=$(node -p "require('./package.json').version")
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$GITHUB_REF_NAME" == "v$version" ]]
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: Publish to npm
-        run: npm publish --provenance --access public --ignore-scripts
+      - name: Verify the tag, package and release notes
+        id: preflight
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import { execFileSync } from 'node:child_process';
+          import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+          import { join } from 'node:path';
+
+          const read = (file) => readFileSync(file, 'utf8');
+          const { name, version } = JSON.parse(read('package.json'));
+          const lock = JSON.parse(read('package-lock.json'));
+          const tag = `v${version}`;
+          const { GITHUB_REF, GITHUB_SHA, GITHUB_OUTPUT, RUNNER_TEMP } = process.env;
+          if (name !== '@divlet/peen' || !/^\d+\.\d+\.\d+$/.test(version) || GITHUB_REF !== `refs/tags/${tag}` ||
+              lock.version !== version || lock.packages?.['']?.version !== version) {
+            throw new Error('Expected a stable tag matching the Peen package and lockfile.');
+          }
+          const commit = (ref) => execFileSync('git', ['rev-parse', `${ref}^{commit}`], { encoding: 'utf8' }).trim();
+          const head = commit('HEAD');
+          if (head !== commit(GITHUB_REF) || head !== commit(GITHUB_SHA)) {
+            throw new Error('Release checkout does not match the tag push.');
+          }
+          execFileSync('git', ['merge-base', '--is-ancestor', head, 'origin/main']);
+          const notes = read('CHANGELOG.md').split(/^## /m)
+            .find((section) => section.startsWith(`${version}\n`))?.slice(version.length).trim();
+          if (!notes) throw new Error(`Missing changelog notes for ${tag}.`);
+          writeFileSync(join(RUNNER_TEMP, 'release-notes.md'), `${notes}\n`);
+          appendFileSync(GITHUB_OUTPUT, `spec=${name}@${version}\ncommit=${head}\n`);
+          JS
+      - name: Publish and verify the npm package
+        env:
+          SPEC: ${{ steps.preflight.outputs.spec }}
+          COMMIT: ${{ steps.preflight.outputs.commit }}
+        shell: bash
+        run: |
+          err="$RUNNER_TEMP/npm-view.err"
+          published_commit() {
+            npm view "$SPEC" gitHead --prefer-online --fetch-retries=0 --fetch-timeout=10000 2>"$err"
+          }
+          verify_commit() {
+            if [[ "$1" != "$COMMIT" ]]; then
+              echo "$SPEC has gitHead '$1', expected '$COMMIT'." >&2
+              return 1
+            fi
+          }
+          if head=$(published_commit); then
+            verify_commit "$head"
+            echo "Reusing $SPEC at $head."
+            exit 0
+          elif grep -Fxq 'npm error code E404' "$err" && grep -Fq 'No match found for version ' "$err"; then
+            npm publish --provenance --access public --ignore-scripts
+          else
+            cat "$err" >&2
+            exit 1
+          fi
+          for attempt in {1..12}; do
+            if head=$(published_commit); then
+              verify_commit "$head"
+              echo "Verified $SPEC at $head."
+              exit 0
+            fi
+            sleep 5
+          done
+          cat "$err" >&2
+          exit 1
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          err="$RUNNER_TEMP/gh-release.err"
+          if stable=$(gh release view "$GITHUB_REF_NAME" --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease) | not' 2>"$err"); then
+            [[ "$stable" == true ]]
+          elif grep -Fxq 'release not found' "$err"; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --latest \
+              --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
+          else
+            cat "$err" >&2
+            exit 1
+          fi

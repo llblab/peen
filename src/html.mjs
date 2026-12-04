@@ -84,7 +84,7 @@ function emit(ln, mode, options, warnings) {
   if (node.type === "text") {
     const color = firstColor(node.fill);
     if (!color) warnings.add(`text ${node.id} has no supported fill and is invisible`);
-    const style = {
+    Object.assign(styles, {
       color: color ? toCssColor(color) : "transparent",
       fontFamily: `${JSON.stringify(String(node.fontFamily ?? "Inter"))}, ${familyScale(node.fontFamily) === 0.94 ? "Georgia, serif" : "Helvetica, Arial, sans-serif"}`,
       fontSize: px(Number(node.fontSize) || 16),
@@ -95,13 +95,17 @@ function emit(ln, mode, options, warnings) {
       display: "flex",
       flexDirection: "column",
       justifyContent: node.textAlignVertical === "middle" ? "center" : node.textAlignVertical === "bottom" ? "flex-end" : "flex-start",
-    };
-    if (node.letterSpacing) style.letterSpacing = px(Number(node.letterSpacing) || 0);
-    if (node.fontStyle === "italic") style.fontStyle = "italic";
+    });
+    if (node.letterSpacing) styles.letterSpacing = px(Number(node.letterSpacing) || 0);
+    if (node.fontStyle === "italic") styles.fontStyle = "italic";
     const text = (ln.text?.lines ?? [String(node.content ?? "")]).join("\n");
     return `<div${extra}${classAttr(styles, cls, mode)}>${esc(text)}</div>`;
   }
 
+  const effects = Array.isArray(node.effect) ? node.effect : [node.effect];
+  const blur = effects.find((effect) => effect?.type === "background_blur" && effect.enabled !== false);
+  const blurRadius = Number(blur?.radius);
+  if (Number.isFinite(blurRadius) && blurRadius > 0) styles.backdropFilter = `blur(${px(blurRadius)})`;
   const image = imageFill(node);
   const color = firstColor(node.fill);
   if (color) styles.background = toCssColor(color);

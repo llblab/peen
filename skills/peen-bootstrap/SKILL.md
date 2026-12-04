@@ -13,7 +13,7 @@ Run the CLI directly with `npx --yes @divlet/peen` from the project or scratch d
 
 1. Use the saved file the user named. If they provided a layer ID from PEN, start with `npx --yes @divlet/peen get design.pen --id <id> --depth 0`. `peen` cannot see current selection or unsaved edits in PEN.
 2. Otherwise, start with `npx --yes @divlet/peen pages design.pen`, then `npx --yes @divlet/peen search design.pen --page <page-id> --name Checkout --type frame --limit 10`. Add `--offset` from `nextOffset` to page through results. If multiple layers plausibly match, use page, ancestor and bounds information or ask which one.
-3. Inspect the chosen layer with `npx --yes @divlet/peen get design.pen --id <id> --depth 2 --limit 30`. `props` holds a bounded projection of authored properties; `bounds` shows approximate page-space position and size. Reread individual child IDs when nodes were omitted. Use `--instances` to inspect rendered component children; deeper overrides and variant behavior can differ from PEN.
+3. Inspect the chosen layer with `npx --yes @divlet/peen get design.pen --id <id> --depth 2 --limit 30`. `props` holds a bounded projection of authored properties; `bounds` shows approximate page-space position and size. Reread individual child IDs when nodes were omitted. Use `--instances` to inspect rendered component children, including nested overrides. When the whole page exceeds the expanded layout limit, pass a frame ID instead; Peen skips unrelated branches.
 4. Run `npx --yes @divlet/peen render design.pen --id <id> --out frame.png` and inspect the image. The command returns the file path and warnings. Use a fresh output path. For visual parity, prefer a designer-provided reference image when unsupported effects, icons, fonts or complex instances affect the result.
 
 For implementation assets, run `npx --yes @divlet/peen assets design.pen --id <frame-id>` to list image and icon references. Add `--out <new-folder>` to extract them, or `--key <key>` to pick one. Use `npx --yes @divlet/peen render design.pen --id <vector-id> --out layer.svg` for a styled vector layer. Remote files are not fetched. If a fill is missing from a preview, check the render warning and its entry in `npx --yes @divlet/peen assets`: even an extractable original can be unrenderable (e.g. an SVG with external resources).
@@ -276,7 +276,7 @@ A frame that groups the variants of a component. `reusable` lists the axes:
   "width": 320 }
 ```
 
-- Use direct component descendant IDs as `descendants` keys. Deep overrides through nested instances are not fully compatible.
+- Use a descendant ID directly, or join nested instance IDs and the target descendant ID with `/` (for example, `innerInstance/label`).
 - An entry without `type` merges properties into that descendant; an entry with
   `type` replaces it.
 - Inside an instance, address a descendant as `"instanceId/childId"`; `Update`
@@ -298,8 +298,7 @@ of them:
 
 Local raster and static SVG fills render from paths relative to the `.pen` file or from supported base64 data URIs. Use simple vectors and local `#id` references; stylesheets, external resources, scripts, filters and masks are not supported in SVG fills. If a fill is skipped, inspect the layer warning and `npx --yes @divlet/peen assets` (`renderable`, `renderReason` or `reason`).
 
-Unsupported in renders (warned, not fatal): `mesh_gradient`, `shader` fills,
-`background_blur`, shader effects, `angular` gradients (drawn radial).
+Unsupported in SVG and raster renders (warned, not fatal): `mesh_gradient`, `shader` fills, `background_blur`, shader effects, and `angular` gradients (drawn radial). HTML export uses CSS backdrop filters for `background_blur`.
 
 ### Stroke
 
@@ -315,7 +314,7 @@ The renderer also reads legacy strokes of the form `{fill, thickness, align}` wi
 { "type": "blur", "radius": 8 }
 ```
 
-`background_blur` and `shader` effects are not rendered.
+For export limits, see [Paint](#paint).
 
 ### Variables and themes
 

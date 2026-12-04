@@ -3,7 +3,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createDocument, parseDocument, serializeDocument, lookup } from "./doc.mjs";
+import { createDocument, parseDocument, serializeDocument, findNode, lookup } from "./doc.mjs";
 import { layoutDocument, findLayoutNode } from "./layout.mjs";
 import { renderPageSvg } from "./svg.mjs";
 import { rasterize, imagesToPdf, normalizeExportFormat } from "./raster.mjs";
@@ -79,31 +79,31 @@ export class Session {
     return this.page(this.activePageId) ?? this.pages()[0] ?? null;
   }
 
-  /** Resolve a list of ids to {page, node?} entries. A page exports whole. */
-  targets(ids) {
-    const out = [];
-    for (const id of ids) {
-      const page = this.page(id);
-      if (page) {
-        out.push({ id, page, node: null });
-        continue;
+  layoutFor(id) {
+    const [rootId] = id.split("/", 1);
+    const warnings = new Set(this.importWarnings);
+    for (const page of this.doc.children) {
+      if (page.id === rootId) return layoutDocument(this.doc, { warnings, pages: [page] });
+      const branch = page.children.find((node) => node.id === rootId || findNode(node, rootId));
+      if (branch) {
+        // Canvas siblings are independently placed. Keep the whole branch so
+        // nested layers retain their parent's layout and page-space bounds.
+        return layoutDocument(this.doc, { warnings, pages: [{ ...page, children: [branch] }] });
       }
-      let found = null;
-      for (const p of this.pages()) {
-        const ln = findLayoutNode(p.root, id);
-        if (ln) {
-          found = { id, page: p, node: ln };
-          break;
-        }
-      }
-      if (!found) {
-        const structural = lookup(this.doc, id);
-        if (!structural) throw new Error(`node not found: ${id}`);
-        throw new Error(`node ${id} has no rendered content on any page`);
-      }
-      out.push(found);
     }
-    return out;
+    return { pages: [], warnings };
+  }
+
+  /** Resolve a list of ids to page or layer exports. A page exports whole. */
+  targets(ids) {
+    return ids.map((id) => {
+      const { pages: [page], warnings } = this.layoutFor(id);
+      if (page?.id === id) return { id, page, node: null, warnings };
+      const node = page && findLayoutNode(page.root, id);
+      if (node) return { id, page, node, warnings };
+      if (!page && !lookup(this.doc, id)) throw new Error(`node not found: ${id}`);
+      throw new Error(`node ${id} has no rendered content on any page`);
+    });
   }
 
   resolveAsset(url, onProblem) {
@@ -127,7 +127,7 @@ export class Session {
   svgFor(target, options = {}) {
     const scale = options.scale ?? 1;
     const warnings = options.warnings ?? new Set();
-    for (const warning of this.layout().warnings) warnings.add(warning);
+    for (const warning of target.warnings ?? this.importWarnings) warnings.add(warning);
     const resolveAsset = this.resolveAsset.bind(this);
     if (!target.node) {
       const { svg } = renderPageSvg(target.page, { scale, warnings, resolveAsset });

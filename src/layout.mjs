@@ -364,10 +364,10 @@ export function annotate(root, pageId, bounds = { width: undefined, height: unde
 }
 
 /** Layout a whole document: one positioned tree per page. */
-export function layoutDocument(doc, { warnings = new Set() } = {}) {
+export function layoutDocument(doc, { warnings = new Set(), pages: sourcePages = doc.children ?? [] } = {}) {
   const pages = [];
   const budget = { nodes: 0 };
-  for (const page of doc.children ?? []) {
+  for (const page of sourcePages) {
     const expanded = expandForLayout(doc, page, doc.__docTheme ?? {}, warnings, budget);
     if (!expanded) continue;
     const pageNode = { ...expanded, type: "frame", layout: "none", __isPage: true };

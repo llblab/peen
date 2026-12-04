@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+- Inspect, render and list assets for a layer in a large design without expanding unrelated canvas branches. Full-page layout still has a bounded expansion budget.
+- Apply text, visibility and other descendant overrides through nested component instances.
+- Export background blur as CSS backdrop filters in HTML and preserve text color and typography. SVG and raster formats still warn when skipping the effect.
+
 ## 0.1.0
 
 - The npm package is `@divlet/peen`; its terminal command is `peen`.

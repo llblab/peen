@@ -70,6 +70,62 @@ test("ID queries include authored layout, actual bounds and bounded children", (
   assert.match(bad.stderr, /node not found/);
 });
 
+test("a layer keeps its page bounds and renders without expanding unrelated branches", (t) => {
+  const { dir, file } = fixture(t);
+  const doc = JSON.parse(fs.readFileSync(file, "utf8"));
+  const page = doc.children[0];
+  const unrelated = { id: "many-rows", type: "frame", reusable: true, children: page.children.splice(2) };
+  page.children[0].children.push({ id: "check", type: "icon", library: "lucide", icon: "check", width: 16, height: 16 });
+  page.children.unshift(unrelated, ...Array.from({ length: 70 }, (_, i) => ({
+    id: `list-${i}`, type: "ref", ref: unrelated.id,
+  })));
+  fs.writeFileSync(file, JSON.stringify(doc));
+  const result = data(cli("get", file, "--id", "title"));
+  assert.equal(result.pageId, "desktop");
+  assert.equal(result.node.bounds.x, 22);
+  assert.equal(result.node.bounds.y, 10);
+  const image = path.join(dir, "checkout.svg");
+  data(cli("render", file, "--id", "checkout", "--out", image));
+  assert.match(fs.readFileSync(image, "utf8"), /Pay safely/);
+  assert.deepEqual(data(cli("assets", file, "--id", "checkout")).assets.map((asset) => asset.source), ["lucide/check"]);
+  assert.match(cli("render", file, "--id", page.id, "--out", path.join(dir, "desktop.svg")).stderr,
+    /expanded document limit/);
+});
+
+test("nested overrides agree in get and render without changing sibling instances", (t) => {
+  const { dir, file } = fixture(t);
+  const doc = JSON.parse(fs.readFileSync(file, "utf8"));
+  doc.children[0].children.push(
+    { id: "dialog", type: "frame", reusable: true, layout: "vertical", children: [
+      { id: "heading", type: "ref", ref: "checkout", descendants: { title: { content: "Check order", fontSize: 24 } } },
+      { id: "summary", type: "ref", ref: "checkout", descendants: { title: { content: "Order summary" } } },
+      { id: "badge", type: "ref", ref: "checkout" },
+    ] },
+    { id: "dialog-instance", type: "ref", ref: "dialog", descendants: {
+      "heading/title": { content: "Approve order" },
+      "summary/title": { enabled: false },
+      "badge/title": { type: "text", content: "Ready", fill: "#fff" },
+    } },
+  );
+  fs.writeFileSync(file, JSON.stringify(doc));
+  const result = data(cli("get", file, "--id", "dialog-instance/heading/title"));
+  assert.equal(result.node.props.content, "Approve order");
+  assert.equal(result.node.props.fontSize, 24);
+  assert.notEqual(result.node.bounds, null);
+  assert.equal(data(cli("get", file, "--id", "dialog-instance/summary/title")).node.bounds, null);
+  const tree = data(cli("get", file, "--id", "dialog-instance", "--instances", "--depth", "2")).node;
+  assert.equal(tree.children[0].children[0].props.content, "Approve order");
+  assert.equal(tree.children[1].childCount, 0);
+  assert.equal(tree.children[2].children[0].id, "dialog-instance/badge/title");
+  const image = path.join(dir, "dialog.svg");
+  data(cli("render", file, "--id", "dialog-instance", "--out", image));
+  const svg = fs.readFileSync(image, "utf8");
+  assert.match(svg, /Approve order/);
+  assert.match(svg, /Ready/);
+  assert.doesNotMatch(svg, /Check order|Order summary|Pay safely/);
+  assert.equal(data(cli("get", file, "--id", "heading/title")).node.props.content, "Check order");
+});
+
 test("render and edit use explicit new destinations and preserve the input", async (t) => {
   const { dir, file } = fixture(t);
   const original = fs.readFileSync(file, "utf8");

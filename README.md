@@ -38,7 +38,7 @@ peen render example.pen --id banner --out banner-preview.png
 
 `search` returns the layer ID and its path; `get` shows the saved properties alongside the calculated bounds. If you prefer a one-off run, use `npx --yes @divlet/peen` in place of `peen`. Run `peen --help` for the full command list.
 
-Peen only sees what was saved to disk. Previews can differ from PEN, especially with missing fonts or nested components. Check the render warnings before using a preview as a reference. Edits require a new output path.
+Peen only sees what was saved to disk. Use a frame ID for large canvases that exceed the full-page layout limit. Previews can differ from PEN, especially with missing fonts or complex effects. Check the render warnings before using a preview as a reference. Edits require a new output path.
 
 [Formats and compatibility](docs/README.md) · [Implement a screen from a design](skills/peen-bootstrap/guide/design-to-code.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
