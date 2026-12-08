@@ -190,7 +190,7 @@ function ellipsePath(w, h, node) {
 }
 
 function polygonPath(w, h, node, ctx) {
-  if (w <= 0 || h <= 0) return "M0 0Z";
+  if (w < 1e-6 || h < 1e-6) return "M0 0Z";
   const count = Math.max(3, Math.min(200, Math.round(Number(node.polygonCount) || 3)));
   try { return roundedPolygonPath(w, h, count, node.cornerRadius ?? 0); }
   catch (error) {

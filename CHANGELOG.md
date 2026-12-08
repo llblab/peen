@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Inspect bounded, detached component occurrences with authored and effective addresses, unresolved and resolved properties, optional opaque host fields, and normalized layout intent. This lets editors preserve source identity and flow without parsing Peen's static exports.
 - Render supported mesh gradients and rounded regular polygons in SVG and raster previews. Public paint and polygon helpers let other PEN consumers use the same bounded rendering and geometry without depending on Peen's CLI.
 
 ## 0.2.1

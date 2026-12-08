@@ -126,7 +126,8 @@ export type PenErrorCode =
   | "invalid-document" | "mixed-root" | "document-limit" | "invalid-node" | "invalid-node-id"
   | "duplicate-node-id" | "invalid-flat-canvas" | "node-not-found" | "layout-limit"
   | "invalid-library-alias" | "node-not-rendered" | "invalid-scale" | "unsupported-format" | "nothing-to-render"
-  | "invalid-edit" | "unresolved-ref-target" | "unsupported-polygon" | "unsupported-mesh" | "mesh-limit";
+  | "invalid-edit" | "invalid-override" | "unresolved-ref-target" | "unresolved-component" | "cyclic-component"
+  | "unsupported-polygon" | "unsupported-mesh" | "mesh-limit";
 export class PenError extends Error {
   constructor(code: PenErrorCode, message: string, context?: { cause?: unknown; nodeId?: string });
   readonly code: PenErrorCode;
@@ -202,6 +203,35 @@ export interface LayoutOptions extends DiagnosticOptions {
   warnings?: Set<string>;
   pages?: readonly PenPage[];
 }
+export type AxisSizing = { mode: "auto" } | { mode: "fixed"; value: number } | { mode: "fill" | "fit"; fallback?: number };
+export interface OccurrenceLayout {
+  flow: "none" | "horizontal" | "vertical";
+  absolute: boolean;
+  width: AxisSizing;
+  height: AxisSizing;
+  padding: { top: number; right: number; bottom: number; left: number };
+  gap: number;
+  alignItems: "start" | "center" | "end";
+  justifyContent: "start" | "center" | "end" | "space_between" | "space_around";
+}
+export interface PenOccurrence {
+  address: string;
+  authoredAddress: string;
+  sourceId: string;
+  instanceId?: string;
+  replacement: boolean;
+  authored: PenNodeFields & Pick<PenNode, "id">;
+  node: PenNodeFields & Pick<PenNode, "id">;
+  layout: OccurrenceLayout;
+  children: PenOccurrence[];
+}
+export interface OccurrenceOptions extends DiagnosticOptions {
+  pages?: readonly PenPage[];
+  /** Own properties supplied by the host; copied without variable resolution. */
+  opaqueFields?: readonly string[];
+}
+/** Detached occurrences, including disabled layers, in source order. */
+export function resolveOccurrences(doc: PenDocument, options?: OccurrenceOptions): PenOccurrence[];
 export function layoutDocument(doc: PenDocument, options?: LayoutOptions): LayoutResult;
 export function layoutFor(doc: PenDocument, id: string, options?: Omit<LayoutOptions, "pages">): LayoutResult;
 export function layoutTree(node: PenNode, available?: { width?: number; height?: number },

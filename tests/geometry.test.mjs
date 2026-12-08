@@ -22,6 +22,7 @@ test("rounded polygon geometry is shared by the public Core API and SVG renderin
   assert.equal(radii.length, 3);
   assert.ok(radii.every(r => r > 0 && r < 32), "fillets are limited by the adjacent edges");
   assert.throws(() => polygonPath(64, 64, 3, [4, 5]), { code: "unsupported-polygon" });
+  assert.throws(() => polygonPath(Number.MIN_VALUE, Number.MIN_VALUE, 3, 1), { code: "unsupported-polygon" });
   const diagnostics = [];
   const render = (value) => Session.from(design(value)).renderNodes([value.id], "svg", { onDiagnostic: issue => diagnostics.push(issue) });
   assert.ok((await render(node)).outputs[0].data.includes(`d="${expected}"`));
@@ -50,6 +51,15 @@ test("mesh rendering refuses malformed input and cumulatively bounds work; SVG d
   assert.equal(renderMeshPaint({ ...mesh(), enabled: false }), null);
   const invalid = { ...mesh(), colors: ["#f00"] };
   assert.throws(() => renderMeshPaint(invalid), { code: "unsupported-mesh" });
+  assert.throws(() => renderMeshPaint({ ...mesh(), colors: ["#f00", , "#f00", "#00f"] }), { code: "unsupported-mesh" });
+  assert.throws(() => renderMeshPaint({ ...mesh(), points: [[0, 0], , [0, 1], [1, 1]] }), { code: "unsupported-mesh" });
+  const large = { ...mesh(), columns: 8, rows: 8, colors: Array(64).fill("#f00") };
+  const shared = meshWorkBudget();
+  renderMeshPaint(large, { budget: shared });
+  const spent = { ...shared };
+  assert.throws(() => renderMeshPaint(large, { budget: shared }), { code: "mesh-limit" });
+  assert.deepEqual(shared, spent, "a refused reservation does not consume subsequent layers' budget");
+  assert.ok(renderMeshPaint(mesh(), { budget: shared }));
   const budget = meshWorkBudget();
   for (let i = 0; i < 16; i++) renderMeshPaint(mesh(), { budget });
   assert.throws(() => renderMeshPaint(mesh(), { budget }), { code: "mesh-limit" });

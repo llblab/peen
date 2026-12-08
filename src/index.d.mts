@@ -143,7 +143,7 @@ export interface MeshPaint extends Omit<PenPaint, "type" | "colors" | "enabled" 
 }
 export function meshWorkBudget(): MeshWorkBudget;
 /** Render a resolved mesh paint as a normalized PNG, without a layer shape or a render target. */
-export function renderMeshPaint(paint: MeshPaint, options?: { budget?: MeshWorkBudget }): { bytes: Uint8Array; width: number; height: number } | null;
+export function renderMeshPaint(paint: MeshPaint | { type: "mesh_gradient"; enabled: false }, options?: { budget?: MeshWorkBudget }): { bytes: Uint8Array; width: number; height: number } | null;
 export function readSkill(reference?: string): string;
 export function main(argv?: string[]): Promise<void>;
 

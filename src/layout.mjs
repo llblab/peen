@@ -1,6 +1,6 @@
 // Layout engine: resolves sizing (fit_content / fill_container), flex positioning,
 // text wrapping and produces a positioned tree used by the renderer and by Get().
-import { expandNode, findNode, NODE_TYPES, resolveRefTarget, resolveVariables, themeContext } from "./doc.mjs";
+import { expandResolvedRef, findNode, NODE_TYPES, resolveRefTarget, resolveVariables, themeContext } from "./doc.mjs";
 import { PenError, reportWarning } from "./diagnostics.mjs";
 import { measureText, lineHeightPx, wrapText, textWidth } from "./metrics.mjs";
 
@@ -40,6 +40,8 @@ export function paddingOf(node) {
   return { top: 0, right: 0, bottom: 0, left: 0 };
 }
 
+const flowOf = node => node.type === "page" || node.type === "group" || node.layout === "none" ? "none" : node.layout == null || node.layout === "horizontal" ? "horizontal" : "vertical";
+
 function isHidden(node) {
   return node.enabled === false;
 }
@@ -49,33 +51,44 @@ function visibleChildren(node) {
 }
 
 /** Expand refs (component instances) into positioned-able subtrees. */
-function expandForLayout(doc, node, theme, options, budget, refs = [], depth = 0, instance = "") {
-  if (!node || typeof node !== "object" || isHidden(node)) return null;
+function expandForLayout(doc, node, theme, options, budget, refs = [], depth = 0, instance = "", authoredScope = instance, reference) {
+  const trace = options.trace;
+  if (!node || typeof node !== "object" || (!trace && isHidden(node))) return null;
   const nodeId = instance + node.id;
+  const authoredAddress = reference?.authoredAddress ?? authoredScope + (trace?.replaced.get(node) ?? node.id);
   if (++budget.nodes > 10000 || depth > 96) {
     throw new PenError("layout-limit", "layout exceeds the expanded document limit", { nodeId });
   }
   if (node.type === "ref") {
-    const target = resolveRefTarget(doc, node);
+    const target = resolveRefTarget(doc, node, trace?.visit);
     if (!target || refs.includes(target)) {
-      reportWarning(options, target ? "cyclic-component" : "unresolved-component",
-        `unresolved or cyclic component "${node.ref}" skipped`, { nodeId });
+      const code = target ? "cyclic-component" : "unresolved-component";
+      if (trace) throw new PenError(code, `Unresolved or cyclic component "${node.ref}"`, { nodeId });
+      reportWarning(options, code, `unresolved or cyclic component "${node.ref}" skipped`, { nodeId });
       return null;
     }
-    return expandForLayout(doc, expandNode(doc, node), theme, options, budget, [...refs, target], depth + 1, instance);
+    if (trace && target.type === "ref") throw new PenError("invalid-override", "A reference-valued component cannot supply a stable occurrence definition", { nodeId });
+    const expanded = expandResolvedRef(node, target, trace && { ...trace, address: nodeId });
+    const origin = trace && { authoredAddress, instanceId: node.id, definitionId: target.id, replacement: trace.replaced.has(node) };
+    return expandForLayout(doc, expanded, theme, options, budget, [...refs, target], depth + 1, instance, authoredScope, origin);
   }
   const localTheme = themeContext(theme, node.theme);
   const { children, ...props } = node;
   const missing = new Set();
-  const out = resolveVariables(doc, props, localTheme, missing);
+  if (trace) trace.reserve(props);
+  const authored = trace && Object.fromEntries(Object.entries(props).filter(([key]) => !key.startsWith("__")));
+  const { id, type, ...fields } = props;
+  const resolvable = trace ? Object.fromEntries(Object.entries(fields).filter(([key]) => !trace.opaque.has(key))) : fields;
+  const out = { id, type, ...resolveVariables(doc, resolvable, localTheme, missing) };
+  if (trace) for (const key of trace.opaque) if (Object.hasOwn(fields, key) && !key.startsWith("__")) out[key] = structuredClone(fields[key]);
   if (options.onDiagnostic) {
     for (const name of missing) options.onDiagnostic({
       severity: "warning", code: "unresolved-variable", nodeId, message: `variable "$${name}" could not be resolved`,
     });
     reportUnsupportedLayout(out, nodeId, options.onDiagnostic);
   }
-  if (node.__instanceOf) out.__instanceOf = node.__instanceOf;
-  if (isHidden(out)) return null;
+  if (!trace && node.__instanceOf) out.__instanceOf = node.__instanceOf;
+  if (!trace && isHidden(out)) return null;
   // Older .pen canvases used structured strokes and icon_font nodes.
   if (out.stroke && typeof out.stroke === "object" && !Array.isArray(out.stroke) && Object.hasOwn(out.stroke, "fill")) {
     const { fill, thickness, align, cap, join, dash } = out.stroke;
@@ -91,10 +104,23 @@ function expandForLayout(doc, node, theme, options, budget, refs = [], depth = 0
     out.icon = out.iconFontName;
     out.library = out.iconFontFamily;
   }
-  if (Array.isArray(children)) {
-    const prefix = out.__instanceOf ? `${nodeId}/` : instance;
-    out.children = children.map((child) => expandForLayout(doc, child, localTheme, options, budget, refs, depth + 1, prefix)).filter(Boolean);
+  const isInstance = trace ? Boolean(reference) : Boolean(out.__instanceOf);
+  const prefix = isInstance ? `${nodeId}/` : instance;
+  const nextScope = isInstance ? `${authoredAddress}/` : authoredScope;
+  if (trace) {
+    if (trace.addresses.has(nodeId)) throw new PenError("invalid-override", `Duplicate effective occurrence address ${nodeId}`, { nodeId });
+    trace.addresses.add(nodeId);
+    const sourceId = reference?.definitionId ?? node.id;
+    const replacement = reference?.replacement ?? trace.replaced.has(node);
+    const nested = (children ?? []).map(child => expandForLayout(doc, child, localTheme, options, budget, refs, depth + 1, prefix, nextScope)).filter(Boolean);
+    const flow = flowOf(out);
+    const layout = { flow, absolute: out.layoutPosition === "absolute", width: parseSizing(out.width), height: parseSizing(out.height),
+      padding: flow === "none" ? paddingOf({}) : paddingOf(out), gap: flow === "none" ? 0 : num(out.gap),
+      alignItems: ["center", "end"].includes(out.alignItems) ? out.alignItems : "start",
+      justifyContent: ["center", "end", "space_between", "space_around"].includes(out.justifyContent) ? out.justifyContent : "start" };
+    return { address: nodeId, authoredAddress, sourceId, ...(reference && { instanceId: reference.instanceId }), replacement, authored: structuredClone(authored), node: out, layout, children: nested };
   }
+  if (Array.isArray(children)) out.children = children.map(child => expandForLayout(doc, child, localTheme, options, budget, refs, depth + 1, prefix)).filter(Boolean);
   return out;
 }
 
@@ -171,7 +197,7 @@ export function measure(node, avail = {}) {
       height: resolveAxis(hSpec, avail.height, 0),
     };
   }
-  const layout = node.type === "group" ? "none" : node.layout ?? "horizontal";
+  const layout = flowOf(node);
   const pad = layout === "none" ? { top: 0, right: 0, bottom: 0, left: 0 } : paddingOf(node);
   const kids = visibleChildren(node);
   const gap = num(node.gap, 0);
@@ -265,7 +291,7 @@ export function layoutTree(node, avail = {}, bounds = { width: undefined, height
   const ln = { node, x: 0, y: 0, width: size.width, height: size.height, children: [] };
   if (!canHaveChildren) return ln;
 
-  const layout = node.type === "group" ? "none" : node.layout ?? "horizontal";
+  const layout = flowOf(node);
   const kids = visibleChildren(node);
   const gap = num(node.gap, 0);
 
@@ -395,6 +421,34 @@ export function annotate(root, pageId, bounds = { width: undefined, height: unde
   };
   visit(root, 0, 0, -1, null, 0);
   return { root, problems };
+}
+
+/** Resolve an editable occurrence tree with the same component and variable semantics as layout. */
+export function resolveOccurrences(doc, { pages = doc.children, opaqueFields = [], onDiagnostic } = {}) {
+  const budget = { nodes: 0 };
+  let units = 0, visits = 0;
+  const trace = {
+    addresses: new Set(), replaced: new WeakMap(), opaque: new Set(opaqueFields),
+    visit() {
+      if (++visits > 1_000_000) throw new PenError("layout-limit", "occurrence lookups exceed the expansion budget");
+    },
+    reserve(input) {
+      const work = [[input, 0]];
+      while (work.length) {
+        const [value, depth] = work.pop();
+        units += 1 + (typeof value === "string" ? value.length : 0);
+        if (depth > 384 || units > 32 * 1024 * 1024) throw new PenError("layout-limit", "occurrence data exceeds the expansion budget");
+        if (value && typeof value === "object") {
+          for (const [key, child] of Object.entries(value)) {
+            units += key.length;
+            if (units + work.length > 32 * 1024 * 1024) throw new PenError("layout-limit", "occurrence data exceeds the expansion budget");
+            work.push([child, depth + 1]);
+          }
+        }
+      }
+    },
+  };
+  return pages.map(page => expandForLayout(doc, page, doc.__docTheme ?? {}, { onDiagnostic, trace }, budget));
 }
 
 /** Layout a whole document: one positioned tree per page. */

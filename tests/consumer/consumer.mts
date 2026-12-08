@@ -1,12 +1,12 @@
 import {
   attachLibrary, copyNode, createDocument, deleteNode, documentData, expandNode, findLayoutNode, getStyle,
   insertNode, layoutDocument, layoutEntries, layoutFor, listStyles, lookup, moveNode, parseDocument,
-  PenError, replaceNode, resolvePath, resolveRefTarget, resourceReferences, serializeDocument,
+  PenError, polygonPath, replaceNode, resolveOccurrences, resolvePath, resolveRefTarget, resourceReferences, serializeDocument,
   setVariables, updateNode, variableValue,
   type PenDiagnostic, type PenDocumentData, type PenNodeInput,
 } from "@divlet/peen/core";
 import {
-  assetInventory, createRunner, describeAsset, renderPageSvg, Session,
+  assetInventory, createRunner, describeAsset, meshWorkBudget, renderMeshPaint, renderPageSvg, Session,
   type RenderArtifact,
 } from "@divlet/peen";
 
@@ -94,6 +94,11 @@ const newDoc = createDocument();
 const inserted = insertNode(newDoc, newDoc.children[0].id, inputNode);
 updateNode(newDoc, inserted, { name: "Programmatic" });
 equal(lookup(newDoc, inserted)?.name, "Programmatic", "direct edit");
+const occurrence = resolveOccurrences(newDoc)[0].children[0];
+equal(occurrence.layout.width, { mode: "fixed", value: 8 }, "installed occurrence layout");
+equal(occurrence.sourceId, inserted, "installed occurrence identity");
+check(polygonPath(32, 32, 3, 2).includes("A2 2"), "installed polygon path");
+equal(renderMeshPaint({ type: "mesh_gradient", enabled: false }, { budget: meshWorkBudget() }), null, "installed mesh API");
 const changed = replaceNode(newDoc, inserted, { type: "ellipse", width: 9, height: 8 });
 equal(lookup(parseDocument(serializeDocument(newDoc)), changed)?.type, "ellipse", "edit round trip");
 setVariables(doc, { newToken: { type: "boolean", value: true } });

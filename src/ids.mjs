@@ -27,12 +27,13 @@ export function walk(node, visit, ctx) {
 }
 
 /** Find a node by id anywhere in the document tree (structural children only). */
-export function findNode(doc, id) {
+export function findNode(doc, id, visit) {
   let found = null;
   const stack = [doc];
   while (stack.length) {
     const cur = stack.pop();
     if (!cur || typeof cur !== "object") continue;
+    visit?.();
     if (cur !== doc && cur.id === id) return cur;
     const children = cur.children;
     if (Array.isArray(children)) for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);

@@ -16,8 +16,8 @@ export const NODE_TYPES = new Set([
 const INTERNAL_PREFIX = "__";
 
 /** Find a node by id, falling back to nodes of imported libraries. */
-export function lookup(doc, id) {
-  const hit = findNode(doc, id);
+export function lookup(doc, id, visit) {
+  const hit = findNode(doc, id, visit);
   if (hit) return hit;
   const nodes = doc.__libraries?.nodes;
   if (!nodes) return null;
@@ -197,12 +197,12 @@ export function expandNode(doc, node) {
   if (node.type !== "ref") return cloneKeepIds(node);
   const resolved = resolveRefTarget(doc, node);
   if (!resolved) return { ...cloneKeepIds({ ...node, type: "frame" }), children: [] };
-  return applyRefOverrides(node, resolved);
+  return expandResolvedRef(node, resolved);
 }
 
 /** Pick the component a ref points at (handles `variants` nodes). */
-export function resolveRefTarget(doc, refNode) {
-  const target = lookup(doc, refNode.ref);
+export function resolveRefTarget(doc, refNode, visit) {
+  const target = lookup(doc, refNode.ref, visit);
   if (!target) return null;
   if (target.type !== "variants") return target;
   const axes = target.reusable ?? {};
@@ -219,7 +219,12 @@ export function resolveRefTarget(doc, refNode) {
 }
 
 /** Component subtree as an instance: ids kept, overrides from the ref applied. */
-function applyRefOverrides(refNode, component) {
+export function expandResolvedRef(refNode, component, trace) {
+  trace?.reserve(component);
+  trace?.reserve(refNode);
+  if (trace && (Object.hasOwn(refNode, "children") || refNode.descendants !== undefined && (!refNode.descendants || typeof refNode.descendants !== "object" || Array.isArray(refNode.descendants)))) {
+    throw new PenError("invalid-override", "Invalid component instance children or override map", { nodeId: trace.address });
+  }
   const root = cloneKeepIds(component);
   const overrides = refNode.descendants ?? {};
   const selfProps = {};
@@ -235,15 +240,25 @@ function applyRefOverrides(refNode, component) {
   root.id = refNode.id;
 
   // Override keys are component descendant ids or id paths ("inner/child").
+  if (trace) {
+    const replaced = new Set(Object.entries(overrides).filter(([, patch]) => patch && typeof patch === "object" && (patch.type || Object.hasOwn(patch, "children"))).map(([key]) => key));
+    for (const key of Object.keys(overrides)) {
+      const segments = key.length > 2048 ? [] : key.split("/");
+      if (!segments.length || segments.length > 96 || segments.some(segment => !segment) || segments.some((_, index) => index > 0 && replaced.has(segments.slice(0, index).join("/")))) {
+        throw new PenError("invalid-override", `An override on ${key} overlaps a structural replacement or has an invalid address`, { nodeId: `${trace.address}/${key}` });
+      }
+    }
+  }
   for (const [key, override] of Object.entries(overrides)) {
-    applyDescendantOverride(root, key, override);
+    applyDescendantOverride(root, key, override, trace);
   }
   markInstanceTree(root, refNode.id);
   return root;
 }
 
-function applyDescendantOverride(root, key, override) {
-  if (!override || typeof override !== "object") return;
+function applyDescendantOverride(root, key, override, trace) {
+  const invalid = () => { if (trace) throw new PenError("invalid-override", `Invalid descendant override ${key}`, { nodeId: `${trace.address}/${key}` }); };
+  if (!override || typeof override !== "object" || Array.isArray(override)) return invalid();
   const segments = key.split("/");
   let target = root;
   for (const [i, segment] of segments.entries()) {
@@ -256,14 +271,18 @@ function applyDescendantOverride(root, key, override) {
       target.descendants = { ...descendants, [remaining]: patch.type ? patch : { ...previous, ...patch } };
       return;
     }
-    if (target.id !== segment) target = findNode(target, segment);
-    if (!target) return;
+    if (target.id !== segment) target = findNode(target, segment, trace?.visit);
+    if (!target) return invalid();
   }
   const patch = cloneKeepIds(override);
+  if (trace) for (const prop of Object.keys(patch)) if (prop.startsWith(INTERNAL_PREFIX)) delete patch[prop];
+  if (trace && !patch.type && ["id", "ref"].some(key => Object.hasOwn(patch, key))) return invalid();
   if (patch.type || Object.hasOwn(patch, "children")) {
-    checkTree([patch.type ? patch : { ...target, ...patch }], undefined, 1);
+    if (patch.type && trace) patch.id ??= target.id;
+    checkTree([patch.type ? patch : { ...target, ...patch }], trace ? node => checkId(node.id) : undefined, 1);
   }
   if (patch.type) {
+    trace?.replaced.set(target, trace.replaced.get(target) ?? target.id);
     patch.id ??= target.id;
     for (const prop of Object.keys(target)) delete target[prop];
   }

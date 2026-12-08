@@ -36,17 +36,21 @@ export function renderMeshPaint(paint, { budget = meshWorkBudget() } = {}) {
   if (paint.blendMode !== undefined && paint.blendMode !== 'normal') fail();
   const cols = paint.columns === undefined ? 3 : paint.columns, rows = paint.rows === undefined ? 3 : paint.rows, opacity = paint.opacity === undefined ? 1 : paint.opacity;
   if (![cols,rows].every(n => Number.isInteger(n) && n >= 2 && n <= 8) || !Number.isFinite(opacity) || opacity < 0 || opacity > 1 || !Array.isArray(paint.colors) || paint.colors.length !== cols*rows || paint.points !== undefined && (!Array.isArray(paint.points) || paint.points.length !== cols*rows)) fail();
-  const charge = (key, n) => {
-    if (!Number.isSafeInteger(budget[key]) || budget[key] < 0 || (budget[key] += n) > MESH_LIMITS[key]) throw new PenError('mesh-limit', 'Mesh rendering exceeds its cumulative work budget.');
+  const charge = work => {
+    for (const [key, count] of Object.entries(work)) {
+      if (!Number.isSafeInteger(budget[key]) || budget[key] < 0 || budget[key] + count > MESH_LIMITS[key]) throw new PenError('mesh-limit', 'Mesh rendering exceeds its cumulative work budget.');
+    }
+    for (const [key, count] of Object.entries(work)) budget[key] += count;
   };
-  const vertices = paint.colors.map((raw, i) => {
+  const vertices = Array.from({ length: cols * rows }, (_, i) => {
+    const raw = paint.colors[i];
     const literal = raw; if (typeof literal !== 'string' || !/^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(literal)) fail();
     let hex = literal.slice(1); if (hex.length <= 4) hex = [...hex].map(c => c+c).join(''); if (hex.length === 6) hex += 'ff';
     const channels = [0,2,4,6].map(at => parseInt(hex.slice(at,at+2),16)), alpha = channels[3]/255, rgba = [channels[0]*alpha,channels[1]*alpha,channels[2]*alpha,alpha];
     const x = i%cols, y = Math.floor(i/cols), regular = [x/(cols-1),y/(rows-1)], rawPoint = paint.points?.[i], record = rawPoint === undefined ? {} : Array.isArray(rawPoint) ? { position: rawPoint } : rawPoint;
     if (!record || typeof record !== 'object' || Array.isArray(record)) fail();
     const p = record.position === undefined && rawPoint === undefined ? regular : record.position;
-    if (!point(p,1) || p.some(v => v < 0) || (x===0 || x===cols-1 || y===0 || y===rows-1) && p.some((v,k) => Math.abs(v-regular[k]) > 1e-9)) fail();
+    if ((paint.points !== undefined && rawPoint === undefined) || !point(p,1) || p.some(v => v < 0) || (x===0 || x===cols-1 || y===0 || y===rows-1) && p.some((v,k) => Math.abs(v-regular[k]) > 1e-9)) fail();
     for (const key of ['leftHandle','rightHandle','topHandle','bottomHandle']) if (record[key] !== undefined && !point(record[key],2)) fail();
     return { p, rgba, record };
   });
@@ -57,12 +61,13 @@ export function renderMeshPaint(paint, { budget = meshWorkBudget() } = {}) {
     // Fixed outer edges must remain on the box boundary, including their used controls.
     for (const [axis,edge,keys] of [[1,y===0 || y===rows-1,['leftHandle','rightHandle']],[0,x===0 || x===cols-1,['topHandle','bottomHandle']]]) if (edge) for (const key of keys) if (Math.abs(n[key][axis]-n.p[axis])>1e-9) fail();
   }
-  const size=MESH_LIMITS.size, steps=MESH_LIMITS.subdivisions; charge('pixels',size*size); charge('triangles',(cols-1)*(rows-1)*steps*steps*2);
+  const size=MESH_LIMITS.size, steps=MESH_LIMITS.subdivisions;
+  charge({ pixels: size * size, triangles: (cols - 1) * (rows - 1) * steps * steps * 2 });
   const rgba=Buffer.alloc(size*size*4), covered=new Uint8Array(size*size);
   const raster = (a,b,c) => {
     const area=cross(a.p,b.p,c.p); if (!Number.isFinite(area) || area<=1e-10) fail();
     const minX=Math.max(0,Math.ceil(Math.min(a.p[0],b.p[0],c.p[0])-.5)), maxX=Math.min(size-1,Math.floor(Math.max(a.p[0],b.p[0],c.p[0])-.5)), minY=Math.max(0,Math.ceil(Math.min(a.p[1],b.p[1],c.p[1])-.5)), maxY=Math.min(size-1,Math.floor(Math.max(a.p[1],b.p[1],c.p[1])-.5));
-    charge('samples',Math.max(0,maxX-minX+1)*Math.max(0,maxY-minY+1));
+    charge({ samples: Math.max(0, maxX - minX + 1) * Math.max(0, maxY - minY + 1) });
     for(let y=minY;y<=maxY;y++) for(let x=minX;x<=maxX;x++) {
       const p=[x+.5,y+.5], u=cross(p,b.p,c.p)/area, v=cross(p,c.p,a.p)/area, w=1-u-v; if(Math.min(u,v,w)<-1e-7) continue;
       const alpha=u*a.color[3]+v*b.color[3]+w*c.color[3], offset=(y*size+x)*4;
