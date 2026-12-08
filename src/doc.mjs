@@ -256,7 +256,16 @@ export function expandResolvedRef(refNode, component, trace) {
       if (retired.has(target)) invalidOverride(trace, key);
       if (patch.type || Object.hasOwn(patch, "children")) {
         if (assigned.has(target)) invalidOverride(trace, key);
-        if (patch.type && patch.id !== undefined && patch.id !== target.id && (patch.id === root.id || findNode(root, patch.id, trace.visit))) invalidOverride(trace, key);
+        const added = [];
+        if (patch.type && patch.id !== undefined && patch.id !== target.id) added.push(patch.id);
+        for (const pending = Array.isArray(patch.children) ? [...patch.children] : []; pending.length;) {
+          trace.visit();
+          const child = pending.pop();
+          if (!child || typeof child !== "object") invalidOverride(trace, key);
+          if (Object.hasOwn(child, "id")) added.push(child.id);
+          if (Array.isArray(child.children)) for (const grandchild of child.children) pending.push(grandchild);
+        }
+        if (added.some(id => id === root.id || findNode(root, id, trace.visit) && !findNode(target, id, trace.visit))) invalidOverride(trace, key);
         retired.add(target);
       }
       const fields = assigned.get(target) ?? new Set();
@@ -314,6 +323,8 @@ function applyDescendantOverride(key, override, destination, trace) {
     const descendants = target.descendants ?? {};
     trace?.reserve(descendants);
     const previous = Object.hasOwn(descendants, remaining) ? descendants[remaining] : undefined;
+    const structural = value => value && typeof value === "object" && (value.type || Object.hasOwn(value, "children"));
+    if (trace && previous !== undefined && (structural(previous) || structural(patch))) invalidOverride(trace, key);
     target.descendants = { ...descendants, [remaining]: patch.type ? patch : { ...previous, ...patch } };
     return;
   }

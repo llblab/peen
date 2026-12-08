@@ -73,6 +73,11 @@ test("strict occurrence reads refuse reusing a sibling ID regardless of override
   assert.throws(() => resolveOccurrences(design([definition, { ...ref, descendants: { use: { id: "elsewhere", type: "text" } } }])), { code: "invalid-override", nodeId: "use/use" });
   const nested = { ...definition, children: [{ type: "frame", id: "parent", children: [{ id: "leaf", type: "text" }] }] };
   assert.throws(() => resolveOccurrences(design([nested, { ...ref, descendants: { leaf: { content: "bad" }, parent: { type: "text", id: "replacement" } } }])), { code: "invalid-override", nodeId: "use/leaf" });
+  assert.throws(() => resolveOccurrences(design([definition, { ...ref, descendants: {
+    a: { type: "frame", id: "other", children: [{ id: "b", type: "text" }] }, b: { type: "text", id: "c" },
+  } }])), { code: "invalid-override", nodeId: "use/a" });
+  const enclosing = { ...wrapper, children: [{ ...wrapper.children[0], descendants: { label: { id: "badge", type: "rectangle" } } }] };
+  assert.throws(() => resolveOccurrences(design([card, enclosing, { id: "use", type: "ref", ref: "wrapper", descendants: { "nested/label": { width: 20 } } }], ink)), { code: "invalid-override", nodeId: "use/nested/label" });
 });
 
 test("occurrence lookup and resolved output are included in work bounds", () => {

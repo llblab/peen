@@ -54,6 +54,7 @@ Computed values reflect [Peen's compatibility limits](README.md#when-a-preview-d
 
 ## Render individual geometry and paints
 
+- `renderGradientPaint(paint)` returns a normalized SVG image for a resolved linear or radial gradient with ordered stops. It returns `null` for a disabled paint and throws `unsupported-gradient` for paint outside its bounded profile.
 - `pathViewBox(geometry, viewBox?)` from `@divlet/peen` preserves an explicit numeric view box or computes tight path bounds, including curve extrema. Unsupported implicit bounds throw `unsupported-path`.
 - `resolveIcon(node)` from `@divlet/peen` returns a packaged icon's SVG body and view size before layer ink or transform are applied. `iconLicense()` returns the accompanying notice for hosts embedding that glyph.
 - `polygonPath(width, height, count, radius)` from `@divlet/peen/core` returns the SVG path in layer coordinates, using the same circular corner geometry as Peen's renderer. Call it with resolved numeric fields; an unsupported shape throws `PenError` with code `unsupported-polygon`.

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import { polygonPath } from "@divlet/peen/core";
-import { Session, iconLicense, meshWorkBudget, pathViewBox, renderMeshPaint, resolveIcon } from "@divlet/peen";
+import { Session, iconLicense, meshWorkBudget, pathViewBox, renderGradientPaint, renderMeshPaint, resolveIcon } from "@divlet/peen";
 
 const mesh = () => ({ type: "mesh_gradient", columns: 2, rows: 2, colors: ["#f00", "#00f", "#f00", "#00f"] });
 const half = { x: 32, y: 32, width: 64, height: 64 };
@@ -46,6 +46,23 @@ test("path bounds use curve extrema and icon lookup exposes the SVG renderer's p
   assert.equal(resolveIcon({ ...icon, library: "external" }), null);
   assert.match(iconLicense(), /Lucide/);
   assert.ok((await Session.from(design(icon)).renderNodes([icon.id], "svg")).outputs[0].data.includes(glyph.body));
+});
+
+test("SVG layers scale horizontal and vertical paths and use the normalized gradient", async () => {
+  const gradient = { type: "gradient", rotation: 90, colors: [{ color: "#f00", position: 0 }, { color: "#00f", position: 1 }] };
+  const rendered = renderGradientPaint(gradient);
+  const definition = rendered.match(/<linearGradient ([^>]+)>/)[1].replace('id="g" ', "");
+  const inputs = [
+    { id: "h", type: "path", width: 200, height: 8, geometry: "M10 15 L110 15", stroke: "#123456", strokeWidth: 1 },
+    { id: "v", type: "path", width: 8, height: 200, geometry: "M15 10 L15 110", stroke: "#123456", strokeWidth: 1 },
+    { id: "gradient", type: "rectangle", width: 80, height: 80, fill: gradient },
+  ];
+  const { outputs } = await Session.from({ version: "2.26", children: inputs }).renderNodes(inputs.map(node => node.id), "svg");
+  assert.match(outputs[0].data, /scale\(2 80000\)/);
+  assert.match(outputs[1].data, /scale\(80000 2\)/);
+  assert.ok(outputs[2].data.includes(definition));
+  assert.equal(renderGradientPaint({ ...gradient, enabled: false }), null);
+  assert.throws(() => renderGradientPaint({ ...gradient, colors: [] }), { code: "unsupported-gradient" });
 });
 
 test("mesh raster keeps the channels and opacity; SVG composites the same image within the shape", async () => {

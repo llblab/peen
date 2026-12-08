@@ -4,6 +4,7 @@ import { resolveFillImage } from "./media.mjs";
 import { PenError, reportWarning } from "./diagnostics.mjs";
 import { polygonPath as roundedPolygonPath } from "./polygon.mjs";
 import { pathViewBox } from "./path-geometry.mjs";
+import { gradientGeometry } from "./gradient.mjs";
 import { meshWorkBudget, renderMeshPaint } from "./mesh.mjs";
 import { normalizeWeight, familyScale } from "./metrics.mjs";
 import { resolveIcon, inkForIcon, iconLicenseMetadata } from "./icons.mjs";
@@ -205,7 +206,7 @@ function pathShape(node, ln, ctx) {
   const source = String(node.geometry ?? "");
   const geometry = esc(source);
   let vb;
-  try { vb = pathViewBox(source, node.viewBox); }
+  try { vb = pathViewBox(source, node.viewBox, { allowLine: true }); }
   catch (error) {
     if (!(error instanceof PenError) || error.code !== "unsupported-path") throw error;
     reportWarning(ctx, "path-bounds-fallback", `path ${node.id} has unsupported geometry or bounds; not scaling the path`, { nodeId: node.id, property: "geometry" });
@@ -307,6 +308,12 @@ function emitImage(fill, shape, ln, out, ctx) {
 
 function gradientDef(fill, ln, ctx) {
   const id = `grad${++ctx.gradientCounter}`;
+  try {
+    const result = gradientGeometry(fill, id);
+    if (result) { ctx.defs.push(result.gradient); return id; }
+  } catch (error) {
+    if (!(error instanceof PenError) || error.code !== "unsupported-gradient") throw error;
+  }
   const colors = (fill.colors ?? []).map((stop) => ({
     color: resolveColorValue(stop.color) ?? { r: 0, g: 0, b: 0, a: 1 },
     position: Math.max(0, Math.min(1, Number(stop.position) || 0)),

@@ -125,6 +125,8 @@ export function describeAsset(record: AssetRecord): AssetDescription;
 export function renderPageSvg(page: { root: Pick<LayoutTree, "children">; width: number; height: number },
   options?: SvgOptions & { resolveAsset?: (url: string, onProblem: (reason: string) => void) => string | null | undefined }):
   { svg: string; width: number; height: number; warnings: Set<string> };
+/** Render a resolved linear or radial PEN gradient as a normalized SVG image. */
+export function renderGradientPaint(paint: PenPaint): string | null;
 export function pathViewBox(geometry: string, viewBox?: readonly number[]): [number, number, number, number];
 export interface IconGlyph { library: "lucide"; name: string; body: string; width: number; height: number }
 /** Look up the package-owned glyph and its geometry without applying a layer's ink or transform. */
