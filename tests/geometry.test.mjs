@@ -1,0 +1,61 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import sharp from "sharp";
+import { polygonPath } from "@divlet/peen/core";
+import { Session, meshWorkBudget, renderMeshPaint } from "@divlet/peen";
+
+const mesh = () => ({ type: "mesh_gradient", columns: 2, rows: 2, colors: ["#f00", "#00f", "#f00", "#00f"] });
+const half = { x: 32, y: 32, width: 64, height: 64 };
+const design = (node) => ({ version: "2.26", children: [{ id: "page", type: "page", children: [node] }] });
+
+async function pixels(bytes) {
+  const { data, info } = await sharp(bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  return (x, y) => [...data.subarray((y * info.width + x) * 4, (y * info.width + x) * 4 + 4)];
+}
+
+test("rounded polygon geometry is shared by the public Core API and SVG rendering", async () => {
+  const node = { id: "triangle", type: "polygon", ...half, cornerRadius: 4, polygonCount: 3, fill: "#123456" };
+  const expected = polygonPath(64, 64, 3, 4);
+  assert.equal((expected.match(/A4 4 /g) ?? []).length, 3);
+  assert.doesNotMatch(polygonPath(64, 64, 3), /A/);
+  const radii = [...polygonPath(64, 32, 3, 16384).matchAll(/A([^ ]+)/g)].map(([, r]) => +r);
+  assert.equal(radii.length, 3);
+  assert.ok(radii.every(r => r > 0 && r < 32), "fillets are limited by the adjacent edges");
+  assert.throws(() => polygonPath(64, 64, 3, [4, 5]), { code: "unsupported-polygon" });
+  const diagnostics = [];
+  const render = (value) => Session.from(design(value)).renderNodes([value.id], "svg", { onDiagnostic: issue => diagnostics.push(issue) });
+  assert.ok((await render(node)).outputs[0].data.includes(`d="${expected}"`));
+  assert.deepEqual(diagnostics, []);
+  await render({ ...node, cornerRadius: [4, 5] });
+  assert.deepEqual(diagnostics.map(({ code, nodeId, property }) => [code, nodeId, property]), [["polygon-corner-fallback", "triangle", "cornerRadius"]]);
+});
+
+test("mesh raster keeps the channels and opacity; SVG composites the same image within the shape", async () => {
+  const paint = { ...mesh(), opacity: 0.5 };
+  const { bytes, width, height } = renderMeshPaint(paint);
+  assert.deepEqual([width, height], [128, 128]);
+  const pixel = await pixels(bytes);
+  assert.ok(pixel(5, 64)[0] > 240 && pixel(122, 64)[2] > 240);
+  assert.equal(pixel(64, 64)[3], 128);
+  const node = { id: "ellipse", type: "ellipse", ...half, fill: paint };
+  const { outputs: [svg], warnings } = await Session.from(design(node)).renderNodes([node.id], "svg");
+  assert.equal(warnings.size, 0);
+  assert.equal(svg.data.match(/base64,([^\"]+)/)?.[1], Buffer.from(bytes).toString("base64"));
+  const rendered = await pixels(Buffer.from(svg.data));
+  assert.equal(rendered(0, 0)[3], 0, "ellipse clips its mesh image");
+  assert.equal(rendered(32, 32)[3], 128, "opacity is applied once at the center");
+});
+
+test("mesh rendering refuses malformed input and cumulatively bounds work; SVG diagnoses fallback", async () => {
+  assert.equal(renderMeshPaint({ ...mesh(), enabled: false }), null);
+  const invalid = { ...mesh(), colors: ["#f00"] };
+  assert.throws(() => renderMeshPaint(invalid), { code: "unsupported-mesh" });
+  const budget = meshWorkBudget();
+  for (let i = 0; i < 16; i++) renderMeshPaint(mesh(), { budget });
+  assert.throws(() => renderMeshPaint(mesh(), { budget }), { code: "mesh-limit" });
+  const node = { id: "bad-mesh", type: "rectangle", ...half, fill: invalid };
+  const warnings = [];
+  const { outputs: [svg] } = await Session.from(design(node)).renderNodes([node.id], "svg", { onDiagnostic: issue => warnings.push(issue) });
+  assert.doesNotMatch(svg.data, /data:image/);
+  assert.deepEqual(warnings.map(({ code, nodeId }) => [code, nodeId]), [["mesh-gradient-fallback", "bad-mesh"]]);
+});

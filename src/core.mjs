@@ -9,3 +9,4 @@ export { attachLibrary } from "./libraries.mjs";
 export { resourceReferences } from "./resources.mjs";
 export { getStyle, listStyles } from "./styles.mjs";
 export { PenError } from "./diagnostics.mjs";
+export { polygonPath } from "./polygon.mjs";

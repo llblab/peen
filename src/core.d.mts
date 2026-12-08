@@ -111,7 +111,7 @@ export type DiagnosticCode =
   | "unsupported-node-type" | "unsupported-layout-property"
   | "empty-node" | "library-unavailable" | "image-unavailable"
   | "unsupported-icon" | "browser-placeholder" | "script-placeholder"
-  | "mesh-gradient-fallback" | "angular-gradient-fallback"
+  | "mesh-gradient-fallback" | "angular-gradient-fallback" | "polygon-corner-fallback"
   | "unsupported-shader-fill" | "stroke-width-fallback" | "stroke-alignment-fallback"
   | "unsupported-background-blur" | "unsupported-shader-effect"
   | "text-fill-unavailable" | "html-path-fallback";
@@ -126,13 +126,15 @@ export type PenErrorCode =
   | "invalid-document" | "mixed-root" | "document-limit" | "invalid-node" | "invalid-node-id"
   | "duplicate-node-id" | "invalid-flat-canvas" | "node-not-found" | "layout-limit"
   | "invalid-library-alias" | "node-not-rendered" | "invalid-scale" | "unsupported-format" | "nothing-to-render"
-  | "invalid-edit" | "unresolved-ref-target";
+  | "invalid-edit" | "unresolved-ref-target" | "unsupported-polygon" | "unsupported-mesh" | "mesh-limit";
 export class PenError extends Error {
   constructor(code: PenErrorCode, message: string, context?: { cause?: unknown; nodeId?: string });
   readonly code: PenErrorCode;
   readonly nodeId?: string;
 }
 
+/** Build the SVG path geometry of a regular polygon with an optional circular fillet in layer coordinates. */
+export function polygonPath(width: number, height: number, count?: number, radius?: number): string;
 export function createDocument(): PenDocument;
 export function parseDocument(input: unknown): PenDocument;
 export function documentData(doc: PenDocument): PenDocumentData;

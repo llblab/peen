@@ -1,6 +1,6 @@
 export * from "./core.mjs";
 import type {
-  DiagnosticOptions, LayoutPage, LayoutResult, LayoutTree, LibraryContents, PenDocument, PositionedNode,
+  DiagnosticOptions, LayoutPage, LayoutResult, LayoutTree, LibraryContents, PenDocument, PenPaint, PositionedNode,
 } from "./core.mjs";
 
 export interface FileSessionOptions {
@@ -125,6 +125,25 @@ export function describeAsset(record: AssetRecord): AssetDescription;
 export function renderPageSvg(page: { root: Pick<LayoutTree, "children">; width: number; height: number },
   options?: SvgOptions & { resolveAsset?: (url: string, onProblem: (reason: string) => void) => string | null | undefined }):
   { svg: string; width: number; height: number; warnings: Set<string> };
+export interface MeshWorkBudget { pixels: number; triangles: number; samples: number }
+export interface MeshPaint extends Omit<PenPaint, "type" | "colors" | "enabled" | "opacity"> {
+  type: "mesh_gradient";
+  columns?: number;
+  rows?: number;
+  colors: string[];
+  points?: ([number, number] | {
+    position: [number, number];
+    leftHandle?: [number, number];
+    rightHandle?: [number, number];
+    topHandle?: [number, number];
+    bottomHandle?: [number, number];
+  })[];
+  enabled?: boolean;
+  opacity?: number;
+}
+export function meshWorkBudget(): MeshWorkBudget;
+/** Render a resolved mesh paint as a normalized PNG, without a layer shape or a render target. */
+export function renderMeshPaint(paint: MeshPaint, options?: { budget?: MeshWorkBudget }): { bytes: Uint8Array; width: number; height: number } | null;
 export function readSkill(reference?: string): string;
 export function main(argv?: string[]): Promise<void>;
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Render supported mesh gradients and rounded regular polygons in SVG and raster previews. Public paint and polygon helpers let other PEN consumers use the same bounded rendering and geometry without depending on Peen's CLI.
+
 ## 0.2.1
 
 - Add a standalone draft of the Skill Execution Contract (SXC), with English and Russian cheatsheets and a README introduction. CLI commands and the library API are unchanged.

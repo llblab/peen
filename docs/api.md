@@ -43,6 +43,13 @@ Pass `{ onDiagnostic(d) { … } }` to layout and render calls to receive objects
 
 Computed values reflect [Peen's compatibility limits](README.md#when-a-preview-differs-from-pen). Diagnostics are not a full PEN schema or feature audit. Unsupported fields may be retained without changing the layout or emitting a warning.
 
+## Render individual geometry and paints
+
+- `polygonPath(width, height, count, radius)` from `@divlet/peen/core` returns the SVG path in layer coordinates, using the same circular corner geometry as Peen's renderer. Call it with resolved numeric fields; an unsupported shape throws `PenError` with code `unsupported-polygon`.
+- `renderMeshPaint(paint, { budget })` from `@divlet/peen` samples a resolved PEN mesh into a normalized RGBA PNG. It returns `{ bytes, width, height }`, or `null` for a disabled paint. Create one `meshWorkBudget()` per batch of layers to share the pixel, triangle and sampling limits. Unsupported grids, edge controls, colors or blending throw `unsupported-mesh`; exhausted budget throws `mesh-limit`. The library does not choose the host's layer shape, CSS, image URL or asset naming. Peen's SVG and raster exporters use the same image, clipped to the layer shape; unsupported meshes still receive a diagnostic and first-color fallback there.
+
+The supported mesh profile covers 2–8 rows and columns, fixed boundary points, bounded handles, hexadecimal vertex colors and normal compositing. These rules and the rounded polygon geometry are not a claim of pixel parity with Pencil.
+
 ## Render and read assets without files in Node.js
 
 ```js

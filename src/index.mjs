@@ -3,6 +3,7 @@ export { Session } from "./session.mjs";
 export * from "./core.mjs";
 export { assetInventory, describeAsset } from "./assets.mjs";
 export { renderPageSvg } from "./svg.mjs";
+export { meshWorkBudget, renderMeshPaint } from "./mesh.mjs";
 export { readSkill } from "./tools.mjs";
 export { createRunner } from "./execute.mjs";
 // Legacy programmatic entrypoint; importing Peen does not load the CLI.

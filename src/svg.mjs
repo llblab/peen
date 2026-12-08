@@ -1,7 +1,9 @@
 // SVG renderer for laid-out pages.
 import { parseColor, toCssColor } from "./color.mjs";
 import { resolveFillImage } from "./media.mjs";
-import { reportWarning } from "./diagnostics.mjs";
+import { PenError, reportWarning } from "./diagnostics.mjs";
+import { polygonPath as roundedPolygonPath } from "./polygon.mjs";
+import { meshWorkBudget, renderMeshPaint } from "./mesh.mjs";
 import { normalizeWeight, familyScale } from "./metrics.mjs";
 import { resolveIcon, inkForIcon, iconLicenseMetadata } from "./icons.mjs";
 
@@ -18,6 +20,7 @@ export function renderPageSvg(page, options = {}) {
     clipCounter: 0,
     gradientCounter: 0,
     filterCounter: 0,
+    meshBudget: meshWorkBudget(),
     warnings,
     onDiagnostic: options.onDiagnostic,
     resolveAsset: options.resolveAsset ?? (() => null),
@@ -105,7 +108,7 @@ function shapeFor(node, ln, ctx) {
     case "ellipse":
       return { d: ellipsePath(w, h, node), transform: null };
     case "polygon":
-      return { d: polygonPath(w, h, node), transform: null };
+      return { d: polygonPath(w, h, node, ctx), transform: null };
     case "line":
       return { d: `M0 0 L${f(w)} ${f(h)}`, transform: null };
     case "path":
@@ -186,16 +189,15 @@ function ellipsePath(w, h, node) {
   return path.join(" ");
 }
 
-function polygonPath(w, h, node) {
+function polygonPath(w, h, node, ctx) {
+  if (w <= 0 || h <= 0) return "M0 0Z";
   const count = Math.max(3, Math.min(200, Math.round(Number(node.polygonCount) || 3)));
-  const rx = w / 2;
-  const ry = h / 2;
-  const pts = [];
-  for (let i = 0; i < count; i++) {
-    const a = -Math.PI / 2 + (i * 2 * Math.PI) / count;
-    pts.push(`${f(rx + Math.cos(a) * rx)} ${f(ry + Math.sin(a) * ry)}`);
+  try { return roundedPolygonPath(w, h, count, node.cornerRadius ?? 0); }
+  catch (error) {
+    if (!(error instanceof PenError) || error.code !== "unsupported-polygon") throw error;
+    reportWarning(ctx, "polygon-corner-fallback", `polygon ${node.id} uses unsupported corner geometry`, { nodeId: node.id, property: "cornerRadius" });
+    return w <= 1e9 && h <= 1e9 ? roundedPolygonPath(w, h, count) : "M0 0Z";
   }
-  return `M${pts.join(" L")} Z`;
 }
 
 function pathShape(node, ln, ctx) {
@@ -278,9 +280,18 @@ function emitFills(node, shape, ln, out, ctx) {
         continue;
       }
       if (fill.type === "mesh_gradient") {
-        reportWarning(ctx, "mesh-gradient-fallback", `mesh_gradient fill on ${node.id} is not supported; using its first color`, { nodeId: node.id });
-        const color = resolveColorValue(fill.colors?.[0]) ?? { r: 200, g: 200, b: 200, a: 1 };
-        out.push(`<path d="${shape.d}"${transform} fill="${toCssColor(color)}"${opacityAttr}/>`);
+        try {
+          const image = renderMeshPaint(fill, { budget: ctx.meshBudget });
+          if (image) {
+            const clip = clipFor(shape, ln, ctx);
+            out.push(`<g clip-path="url(#${clip})"><image width="${f(ln.width)}" height="${f(ln.height)}" preserveAspectRatio="none" href="data:image/png;base64,${image.bytes.toString("base64")}"/></g>`);
+          }
+        } catch (error) {
+          if (!(error instanceof PenError) || !["unsupported-mesh", "mesh-limit"].includes(error.code)) throw error;
+          reportWarning(ctx, "mesh-gradient-fallback", `mesh_gradient fill on ${node.id} cannot be rendered (${error.message}); using its first color`, { nodeId: node.id, property: "fill" });
+          const color = resolveColorValue(fill.colors?.[0]) ?? { r: 200, g: 200, b: 200, a: 1 };
+          out.push(`<path d="${shape.d}"${transform} fill="${toCssColor(color)}"${opacityAttr}/>`);
+        }
         continue;
       }
       if (fill.type === "shader") {
