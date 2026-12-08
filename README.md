@@ -1,6 +1,6 @@
 # peen
 
-Open a saved `.pen` design from the terminal. Find a frame by name, inspect its layers, or render a preview without opening PEN. You can also extract assets and edit a separate copy of the design.
+Peen is a library and CLI for PEN designs. Inspect layers, resolve component instances, edit documents, or render previews without opening PEN.
 
 ![Peen: the CLI for .pen files. An exploded layer diagram sits beside the command for inspecting the banner itself.](artifacts/example.png)
 
@@ -38,7 +38,13 @@ peen render example.pen --id banner --out banner-preview.png
 
 `search` returns the layer ID and its path; `get` shows the saved properties alongside the calculated bounds. If you prefer a one-off run, use `npx --yes @divlet/peen` in place of `peen`. Run `peen --help` for the full command list.
 
-Peen only sees what was saved to disk. Use a frame ID for large canvases that exceed the full-page layout limit. Previews can differ from PEN, especially with missing fonts or complex effects. Check the render warnings before using a preview as a reference. Edits require a new output path.
+The CLI reads saved files, not a live editor. Use a frame ID for large canvases that exceed the full-page layout limit. Previews can differ from PEN, especially with missing fonts or complex effects. Check the render warnings before using a preview as a reference. Edits require a new output path.
+
+## Use Peen as a library
+
+Install `@divlet/peen` in your application. Import `@divlet/peen/core` for platform-neutral document editing and layout, or `@divlet/peen` for Node.js rendering, assets and file adapters. Both entry points include TypeScript declarations.
+
+Start with the [programmatic API and examples](docs/api.md).
 
 [Formats and compatibility](docs/README.md) · [Implement a screen from a design](skills/peen-bootstrap/guide/design-to-code.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { layoutEntries } from "./layout.mjs";
-import { imageMedia, readImageMedia, previewImage } from "./media.mjs";
+import { readImageMedia, previewImage } from "./media.mjs";
 import { resolveIcon, standaloneIcon } from "./icons.mjs";
 
 const MAX_EXPORT_BYTES = 64 * 1024 * 1024;
@@ -17,11 +17,11 @@ function iconEntry(node) {
     read: icon ? () => Buffer.from(standaloneIcon(icon)) : undefined, renderable: Boolean(icon) };
 }
 
-function imageEntry(dir, url) {
-  const media = imageMedia(dir, url);
+function imageEntry(session, url, address) {
+  const media = session.imageMedia(url);
   const { reason } = previewImage(media, false);
   const isURL = /^[a-z][a-z\d+.-]*:/i.test(url);
-  const source = url.startsWith("data:") ? "embedded image" : isURL ? "external image URL" : short(url) || "empty image URL";
+  const source = url.startsWith("data:") ? "embedded image" : isURL ? "external image URL" : short(address) || "empty image URL";
   return { source, name: media.file ? path.basename(media.file, path.extname(media.file)) : "image",
     ext: media.ext, mime: media.mime, size: media.size, status: media.status, reason: media.reason,
     renderable: !reason, renderReason: media.status === "available" ? reason : undefined,
@@ -55,8 +55,9 @@ export function assetInventory(session, id) {
       }
       for (const fill of Array.isArray(node.fill) ? node.fill : [node.fill]) {
         if (fill?.type !== "image" || fill.enabled === false) continue;
-        const url = typeof fill.url === "string" ? fill.url.replace(/^\.\//, "") : "";
-        add("image", url, use, () => imageEntry(session.docDir, url));
+        const url = typeof fill.url === "string" ? fill.url : "";
+        const address = url.replace(/^\.\//, "");
+        add("image", address, use, () => imageEntry(session, url, address));
       }
     }
   }

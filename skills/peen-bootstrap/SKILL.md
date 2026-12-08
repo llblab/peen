@@ -97,7 +97,8 @@ Update("instanceId/childId", { content: "Updated" })   // writes a descendant ov
 
 ### Replace
 
-Swaps a node for a new one, keeping its position in the parent. Returns the new id.
+Swaps a node for a new one, keeping its position in the parent. Returns the replacement's id.
+For an instance descendant, this is the supplied `id` or the existing descendant id if none was supplied. A replacement cannot reuse another layer's id in the same instance scope. Peen rejects instance edits that would redirect existing overrides.
 All properties, including `x`/`y`, come from the new node.
 
 ### Move

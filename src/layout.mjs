@@ -1,6 +1,7 @@
 // Layout engine: resolves sizing (fit_content / fill_container), flex positioning,
 // text wrapping and produces a positioned tree used by the renderer and by Get().
-import { expandNode, resolveRefTarget, resolveVariables, themeContext } from "./doc.mjs";
+import { expandNode, findNode, NODE_TYPES, resolveRefTarget, resolveVariables, themeContext } from "./doc.mjs";
+import { PenError, reportWarning } from "./diagnostics.mjs";
 import { measureText, lineHeightPx, wrapText, textWidth } from "./metrics.mjs";
 
 function num(value, fallback = 0) {
@@ -48,20 +49,31 @@ function visibleChildren(node) {
 }
 
 /** Expand refs (component instances) into positioned-able subtrees. */
-export function expandForLayout(doc, node, theme, warnings, budget = { nodes: 0 }, refs = [], depth = 0) {
+function expandForLayout(doc, node, theme, options, budget, refs = [], depth = 0, instance = "") {
   if (!node || typeof node !== "object" || isHidden(node)) return null;
-  if (++budget.nodes > 10000 || depth > 96) throw new Error("layout exceeds the expanded document limit");
+  const nodeId = instance + node.id;
+  if (++budget.nodes > 10000 || depth > 96) {
+    throw new PenError("layout-limit", "layout exceeds the expanded document limit", { nodeId });
+  }
   if (node.type === "ref") {
     const target = resolveRefTarget(doc, node);
-    if (!target || refs.includes(target.id)) {
-      warnings?.add(`unresolved or cyclic component "${node.ref}" skipped`);
+    if (!target || refs.includes(target)) {
+      reportWarning(options, target ? "cyclic-component" : "unresolved-component",
+        `unresolved or cyclic component "${node.ref}" skipped`, { nodeId });
       return null;
     }
-    return expandForLayout(doc, expandNode(doc, node), theme, warnings, budget, [...refs, target.id], depth + 1);
+    return expandForLayout(doc, expandNode(doc, node), theme, options, budget, [...refs, target], depth + 1, instance);
   }
   const localTheme = themeContext(theme, node.theme);
   const { children, ...props } = node;
-  const out = resolveVariables(doc, props, localTheme);
+  const missing = new Set();
+  const out = resolveVariables(doc, props, localTheme, missing);
+  if (options.onDiagnostic) {
+    for (const name of missing) options.onDiagnostic({
+      severity: "warning", code: "unresolved-variable", nodeId, message: `variable "$${name}" could not be resolved`,
+    });
+    reportUnsupportedLayout(out, nodeId, options.onDiagnostic);
+  }
   if (node.__instanceOf) out.__instanceOf = node.__instanceOf;
   if (isHidden(out)) return null;
   // Older .pen canvases used structured strokes and icon_font nodes.
@@ -80,12 +92,34 @@ export function expandForLayout(doc, node, theme, warnings, budget = { nodes: 0 
     out.library = out.iconFontFamily;
   }
   if (Array.isArray(children)) {
-    out.children = children.map((child) => expandForLayout(doc, child, localTheme, warnings, budget, refs, depth + 1)).filter(Boolean);
+    const prefix = out.__instanceOf ? `${nodeId}/` : instance;
+    out.children = children.map((child) => expandForLayout(doc, child, localTheme, options, budget, refs, depth + 1, prefix)).filter(Boolean);
   }
   return out;
 }
 
-const SHAPES = new Set(["rectangle", "ellipse", "path", "polygon", "note", "icon", "browser", "script"]);
+function reportUnsupportedLayout(node, nodeId, onDiagnostic) {
+  const warn = (code, message, property) => onDiagnostic({ severity: "warning", code, nodeId, message, property });
+  if (!NODE_TYPES.has(node.type) && !["icon_font", "line"].includes(node.type)) {
+    warn("unsupported-node-type", `node type "${node.type}" has no dedicated layout support`, "type");
+  }
+  for (const property of ["width", "height"]) {
+    if (node[property] != null && parseSizing(node[property]).mode === "auto" &&
+        !(typeof node[property] === "string" && node[property].startsWith("$"))) {
+      warn("unsupported-layout-property", `${property} "${node[property]}" treated as automatic sizing`, property);
+    }
+  }
+  for (const [property, supported] of [
+    ["layout", ["none", "horizontal", "vertical"]],
+    ["alignItems", ["start", "center", "end"]],
+    ["justifyContent", ["start", "center", "end", "space_between", "space_around"]],
+  ]) {
+    if (node[property] != null && !supported.includes(node[property])) {
+      warn("unsupported-layout-property", `${property} "${node[property]}" is not supported`, property);
+    }
+  }
+  if (node.margin !== undefined) warn("unsupported-layout-property", "margin is not supported", "margin");
+}
 
 function textSizing(node, avail) {
   const growth = node.textGrowth ?? "auto";
@@ -364,11 +398,11 @@ export function annotate(root, pageId, bounds = { width: undefined, height: unde
 }
 
 /** Layout a whole document: one positioned tree per page. */
-export function layoutDocument(doc, { warnings = new Set(), pages: sourcePages = doc.children ?? [] } = {}) {
+export function layoutDocument(doc, { warnings = new Set(), pages: sourcePages = doc.children ?? [], onDiagnostic } = {}) {
   const pages = [];
   const budget = { nodes: 0 };
   for (const page of sourcePages) {
-    const expanded = expandForLayout(doc, page, doc.__docTheme ?? {}, warnings, budget);
+    const expanded = expandForLayout(doc, page, doc.__docTheme ?? {}, { warnings, onDiagnostic }, budget);
     if (!expanded) continue;
     const pageNode = { ...expanded, type: "frame", layout: "none", __isPage: true };
     const kids = pageNode.children ?? [];
@@ -404,6 +438,21 @@ export function layoutDocument(doc, { warnings = new Set(), pages: sourcePages =
     });
   }
   return { pages, warnings };
+}
+
+export function layoutFor(doc, id, options = {}) {
+  if (typeof id !== "string" || !id) throw new PenError("invalid-node-id", "path must be a non-empty node id string");
+  const [rootId] = id.split("/", 1);
+  const warnings = options.warnings ?? new Set();
+  for (const page of doc.children) {
+    if (page.id === rootId) return layoutDocument(doc, { ...options, warnings, pages: [page] });
+    const branch = page.children.find((node) => node.id === rootId || findNode(node, rootId));
+    if (branch) {
+      // Keep the whole branch so nested layers retain their parent's layout and page-space bounds.
+      return layoutDocument(doc, { ...options, warnings, pages: [{ ...page, children: [branch] }] });
+    }
+  }
+  return { pages: [], warnings };
 }
 
 export function* layoutEntries(root, instance = null) {

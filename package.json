@@ -1,8 +1,8 @@
 {
   "name": "@divlet/peen",
   "publishConfig": { "access": "public" },
-  "version": "0.1.1",
-  "description": "Local CLI and agent skill for inspecting, rendering and editing .pen design files",
+  "version": "0.2.0",
+  "description": "Standalone library and CLI for inspecting, editing and rendering PEN designs",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -13,7 +13,17 @@
     "peen": "bin/peen.mjs"
   },
   "main": "src/index.mjs",
-  "exports": "./src/index.mjs",
+  "types": "src/index.d.mts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.mts",
+      "default": "./src/index.mjs"
+    },
+    "./core": {
+      "types": "./src/core.d.mts",
+      "default": "./src/core.mjs"
+    }
+  },
   "engines": {
     "node": ">=22"
   },
@@ -36,5 +46,8 @@
     "quickjs-emscripten": "0.32.0",
     "saxes": "6.0.0",
     "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
   }
 }

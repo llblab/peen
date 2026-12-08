@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+
+- Use the typed `@divlet/peen/core` entry point to read and edit PEN data in memory, resolve components, libraries and variables, and compute layer geometry with structured diagnostics. Legacy flat canvases still round-trip in their native shape.
+- Render SVG, raster images, PDF and HTML directly to memory from the Node.js API. Inspect and read assets from a caller-supplied image reader without handing Peen a file path. The CLI and the existing programmatic entry point remain available in the same package.
+
 ## 0.1.1
 
 - Inspect, render and list assets for a layer in a large design without expanding unrelated canvas branches. Full-page layout still has a bounded expansion budget.

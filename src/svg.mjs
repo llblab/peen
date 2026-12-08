@@ -1,6 +1,7 @@
 // SVG renderer for laid-out pages.
 import { parseColor, toCssColor } from "./color.mjs";
 import { resolveFillImage } from "./media.mjs";
+import { reportWarning } from "./diagnostics.mjs";
 import { normalizeWeight, familyScale } from "./metrics.mjs";
 import { resolveIcon, inkForIcon, iconLicenseMetadata } from "./icons.mjs";
 
@@ -18,6 +19,7 @@ export function renderPageSvg(page, options = {}) {
     gradientCounter: 0,
     filterCounter: 0,
     warnings,
+    onDiagnostic: options.onDiagnostic,
     resolveAsset: options.resolveAsset ?? (() => null),
   };
   const body = [];
@@ -62,15 +64,15 @@ function emitNode(ln, out, ctx) {
       const body = ink === "currentColor" ? icon.body : icon.body.replaceAll("currentColor", ink);
       interior.push(`<svg width="${f(ln.width)}" height="${f(ln.height)}" viewBox="0 0 ${icon.width} ${icon.height}">${body}</svg>`);
     } else {
-      ctx.warnings.add(`icon "${node.icon ?? "?"}" (library "${node.library ?? "?"}") is not supported; drawn as a placeholder`);
+      reportWarning(ctx, "unsupported-icon", `icon "${node.icon ?? "?"}" (library "${node.library ?? "?"}") is not supported; drawn as a placeholder`, { nodeId: node.id });
       interior.push(`<path d="${roundRect(ln.width, ln.height, 6)}" fill="#f2f2f5" stroke="#b9b9c6" stroke-width="1.5" stroke-dasharray="4 4"/>`);
     }
   } else if (node.type === "browser") {
-    ctx.warnings.add(`browser node ${node.id} renders as a static placeholder`);
+    reportWarning(ctx, "browser-placeholder", `browser node ${node.id} renders as a static placeholder`, { nodeId: node.id });
     interior.push(`<path d="${roundRect(ln.width, ln.height, 8)}" fill="#f6f6f9" stroke="#c9c9d2" stroke-width="1"/>`);
     interior.push(`<text x="12" y="24" font-family="Inter, sans-serif" font-size="12" fill="#6b6b7b">${esc(node.url ?? "browser")}</text>`);
   } else if (node.type === "script") {
-    ctx.warnings.add(`script node ${node.id} renders as a placeholder (scripts are not executed)`);
+    reportWarning(ctx, "script-placeholder", `script node ${node.id} renders as a placeholder (scripts are not executed)`, { nodeId: node.id });
     interior.push(`<path d="${roundRect(ln.width, ln.height, 8)}" fill="#f8f5ff" stroke="#c9bdf5" stroke-width="1"/>`);
     interior.push(`<text x="12" y="24" font-family="Inter, sans-serif" font-size="12" fill="#6b5ba8">${esc(node.scriptUri ?? "script")}</text>`);
   } else {
@@ -276,13 +278,13 @@ function emitFills(node, shape, ln, out, ctx) {
         continue;
       }
       if (fill.type === "mesh_gradient") {
-        ctx.warnings.add(`mesh_gradient fill on ${node.id} is not supported; using its first color`);
+        reportWarning(ctx, "mesh-gradient-fallback", `mesh_gradient fill on ${node.id} is not supported; using its first color`, { nodeId: node.id });
         const color = resolveColorValue(fill.colors?.[0]) ?? { r: 200, g: 200, b: 200, a: 1 };
         out.push(`<path d="${shape.d}"${transform} fill="${toCssColor(color)}"${opacityAttr}/>`);
         continue;
       }
       if (fill.type === "shader") {
-        ctx.warnings.add(`shader fill "${fill.url}" on ${node.id} is not supported; skipped`);
+        reportWarning(ctx, "unsupported-shader-fill", `shader fill "${fill.url}" on ${node.id} is not supported; skipped`, { nodeId: node.id });
         continue;
       }
       if (fill.type === "color") {
@@ -298,7 +300,7 @@ function emitFills(node, shape, ln, out, ctx) {
 }
 
 function emitImage(fill, shape, ln, out, ctx) {
-  const href = resolveFillImage(fill.url, ctx.resolveAsset, ln.node.id, ctx.warnings);
+  const href = resolveFillImage(fill.url, ctx.resolveAsset, ln.node.id, ctx.warnings, ctx.onDiagnostic);
   if (!href) return;
   const mode = fill.mode ?? "cover";
   const preserve = mode === "stretch" ? "none" : mode === "contain" ? "xMidYMid meet" : "xMidYMid slice";
@@ -338,7 +340,7 @@ function gradientDef(fill, ln, ctx) {
   const r = Math.max(ln.width * (size.width ?? 1), ln.height * (size.height ?? 1)) / 2;
   const cx = (center.x ?? 0.5) * ln.width;
   const cy = (center.y ?? 0.5) * ln.height;
-  if (type === "angular") ctx.warnings.add("angular gradients render as radial gradients");
+  if (type === "angular") reportWarning(ctx, "angular-gradient-fallback", "angular gradients render as radial gradients", { nodeId: ln.node.id });
   ctx.defs.push(`<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="${f(cx)}" cy="${f(cy)}" r="${f(Math.max(r, 0.01))}">${stops}</radialGradient>`);
   return id;
 }
@@ -378,7 +380,7 @@ function emitStroke(node, shape, ln, out, ctx) {
     return;
   }
   if (perSide && perSide.some((v) => v !== perSide[0])) {
-    ctx.warnings.add(`per-side stroke widths on ${node.id} render as one width (${width})`);
+    reportWarning(ctx, "stroke-width-fallback", `per-side stroke widths on ${node.id} render as one width (${width})`, { nodeId: node.id });
   }
   const transform = shape.transform ? ` transform="${shape.transform}"` : "";
   let d = shape.d;
@@ -388,7 +390,7 @@ function emitStroke(node, shape, ln, out, ctx) {
     out.push(`<path d="${d}" transform="translate(${f(inset)} ${f(inset)})" fill="none" stroke="${toCssColor(color)}" stroke-width="${f(width)}"${base.join(" ") ? ` ${base.join(" ")}` : ""}/>`);
     return;
   }
-  if (offset) ctx.warnings.add(`strokeAlignment "${alignment}" on ${node.id} renders centered`);
+  if (offset) reportWarning(ctx, "stroke-alignment-fallback", `strokeAlignment "${alignment}" on ${node.id} renders centered`, { nodeId: node.id });
   out.push(`<path d="${d}"${transform} fill="none" stroke="${toCssColor(color)}" stroke-width="${f(width)}"${base.join(" ") ? ` ${base.join(" ")}` : ""}/>`);
 }
 
@@ -401,10 +403,10 @@ function buildFilters(node, ctx) {
   const inner = active.find((e) => e.type === "shadow" && e.shadowType === "inner");
   const blur = active.find((e) => e.type === "blur");
   if (active.some((e) => e.type === "background_blur")) {
-    ctx.warnings.add(`background_blur on ${node.id} is not supported; skipped`);
+    reportWarning(ctx, "unsupported-background-blur", `background_blur on ${node.id} is not supported; skipped`, { nodeId: node.id });
   }
   if (active.some((e) => e.type === "shader")) {
-    ctx.warnings.add(`shader effect on ${node.id} is not supported; skipped`);
+    reportWarning(ctx, "unsupported-shader-effect", `shader effect on ${node.id} is not supported; skipped`, { nodeId: node.id });
   }
   if (blur) {
     const r = Number(blur.radius) || 0;
@@ -444,7 +446,7 @@ function emitText(node, ln, out, ctx) {
   const fallback = scale === 0.94 ? "Georgia, serif" : scale === 1.25 ? "Menlo, monospace" : "Helvetica, Arial, sans-serif";
   const color = fillsOf(node).map((f) => resolveColorValue(f)).find(Boolean);
   if (!color) {
-    ctx.warnings.add(`text ${node.id} has no supported fill and is invisible`);
+    reportWarning(ctx, "text-fill-unavailable", `text ${node.id} has no supported fill and is invisible`, { nodeId: node.id });
     return;
   }
   const align = node.textAlign ?? "left";

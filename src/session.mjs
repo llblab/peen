@@ -4,14 +4,18 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDocument, parseDocument, serializeDocument, findNode, lookup } from "./doc.mjs";
-import { layoutDocument, findLayoutNode } from "./layout.mjs";
+import { layoutDocument, layoutFor, findLayoutNode } from "./layout.mjs";
+import { attachLibrary, checkLibraryAlias } from "./libraries.mjs";
+import { PenError, reportWarning } from "./diagnostics.mjs";
 import { renderPageSvg } from "./svg.mjs";
-import { rasterize, imagesToPdf, normalizeExportFormat } from "./raster.mjs";
+import { rasterize, imagesToPdf, normalizeExportFormat, IMAGE_FORMATS, HTML_FORMATS } from "./raster.mjs";
 import { renderHtmlPage } from "./html.mjs";
 import { isSafeFileId, localAssetPath } from "./files.mjs";
 import { imageMedia, previewImage } from "./media.mjs";
 
 export class Session {
+  #assetReader = null;
+
   constructor(options = {}) {
     this.inPath = options.inPath ? path.resolve(options.inPath) : null;
     this.outPath = options.outPath ? path.resolve(options.outPath) : null;
@@ -42,6 +46,21 @@ export class Session {
       }
     }
     session.activePageId = options.activePageId ?? session.doc.children?.[0]?.id ?? null;
+    return session;
+  }
+
+  static from(input, { activePageId, selection, libraries, readAsset } = {}) {
+    const doc = input === undefined ? createDocument() : parseDocument(input);
+    const session = new Session({ doc, selection, activePageId: activePageId ?? doc.children[0]?.id });
+    session.#assetReader = readAsset ?? (() => undefined);
+    for (const [id, source] of Object.entries(libraries ?? {})) {
+      session.libraries.push({ ...attachLibrary(doc, id, source), uri: null });
+    }
+    for (const id of Object.keys(doc.imports ?? {})) {
+      if (!session.libraries.some((library) => library.id === id)) {
+        session.importWarnings.add(`library ${id} not loaded: no document supplied`);
+      }
+    }
     return session;
   }
 
@@ -79,43 +98,36 @@ export class Session {
     return this.page(this.activePageId) ?? this.pages()[0] ?? null;
   }
 
-  layoutFor(id) {
-    const [rootId] = id.split("/", 1);
-    const warnings = new Set(this.importWarnings);
-    for (const page of this.doc.children) {
-      if (page.id === rootId) return layoutDocument(this.doc, { warnings, pages: [page] });
-      const branch = page.children.find((node) => node.id === rootId || findNode(node, rootId));
-      if (branch) {
-        // Canvas siblings are independently placed. Keep the whole branch so
-        // nested layers retain their parent's layout and page-space bounds.
-        return layoutDocument(this.doc, { warnings, pages: [{ ...page, children: [branch] }] });
-      }
-    }
-    return { pages: [], warnings };
+  layoutFor(id, options = {}) {
+    return layoutFor(this.doc, id, { ...options, warnings: new Set(this.importWarnings) });
   }
 
   /** Resolve a list of ids to page or layer exports. A page exports whole. */
-  targets(ids) {
+  targets(ids, options = {}) {
     return ids.map((id) => {
-      const { pages: [page], warnings } = this.layoutFor(id);
+      const { pages: [page], warnings } = this.layoutFor(id, options);
       if (page?.id === id) return { id, page, node: null, warnings };
       const node = page && findLayoutNode(page.root, id);
       if (node) return { id, page, node, warnings };
-      if (!page && !lookup(this.doc, id)) throw new Error(`node not found: ${id}`);
-      throw new Error(`node ${id} has no rendered content on any page`);
+      if (!page && !lookup(this.doc, id)) throw new PenError("node-not-found", `node not found: ${id}`, { nodeId: id });
+      throw new PenError("node-not-rendered", `node ${id} has no rendered content on any page`, { nodeId: id });
     });
+  }
+
+  imageMedia(url) {
+    return imageMedia(this.#assetReader === null ? this.docDir : null, url, this.#assetReader);
   }
 
   resolveAsset(url, onProblem) {
     if (this.assetCache.has(url)) return this.assetCache.get(url);
-    const media = imageMedia(this.docDir, url);
+    const media = this.imageMedia(url);
     const { uri, reason } = previewImage(media, true);
     if (!uri) {
       onProblem?.(reason);
       return null;
     }
     if (this.assetCache.size >= 16) this.assetCache.clear();
-    if (!media.embedded) this.assetCache.set(url, uri);
+    if (!media.embedded && !this.#assetReader) this.assetCache.set(url, uri);
     return uri;
   }
 
@@ -128,9 +140,9 @@ export class Session {
     const scale = options.scale ?? 1;
     const warnings = options.warnings ?? new Set();
     for (const warning of target.warnings ?? this.importWarnings) warnings.add(warning);
-    const resolveAsset = this.resolveAsset.bind(this);
+    const renderOptions = { scale, warnings, resolveAsset: this.resolveAsset.bind(this), onDiagnostic: options.onDiagnostic };
     if (!target.node) {
-      const { svg } = renderPageSvg(target.page, { scale, warnings, resolveAsset });
+      const { svg } = renderPageSvg(target.page, renderOptions);
       return { svg, width: target.page.width, height: target.page.height };
     }
     const ln = target.node;
@@ -139,7 +151,7 @@ export class Session {
       width: Math.max(1, Math.ceil(ln.width)),
       height: Math.max(1, Math.ceil(ln.height)),
     };
-    const { svg } = renderPageSvg(pseudo, { scale, warnings, resolveAsset });
+    const { svg } = renderPageSvg(pseudo, renderOptions);
     return { svg, width: pseudo.width, height: pseudo.height };
   }
 
@@ -163,82 +175,76 @@ export class Session {
     return shots;
   }
 
-  async exportNodes(ids, format, outputPath, options = {}) {
+  async renderNodes(ids, format, options = {}) {
     const warnings = options.warnings ?? new Set();
-    const normalized = normalizeExportFormat(format);
-    const scale = options.scale ?? 2;
-    const quality = options.quality ?? 90;
-    const written = [];
-    if (!Number.isFinite(scale) || scale <= 0) throw new Error("export scale must be positive");
-    const outputFile = options.outputFile ? path.resolve(outputPath) : null;
+    const outputs = [];
+    for await (const artifact of this.#render(ids, normalizeExportFormat(format), { ...options, warnings })) outputs.push(artifact);
+    return { outputs, warnings };
+  }
 
-    if (normalized.startsWith("html")) {
-      const targets = this.targets(ids);
-      const html = renderHtmlPage(targets, {
-        mode: normalized === "html-tailwind" ? "tailwind" : "css",
-        docDir: this.docDir,
+  async *#render(ids, format, options) {
+    const { scale = 2, quality = 90, warnings, onDiagnostic } = options;
+    if (!Number.isFinite(scale) || scale <= 0) throw new PenError("invalid-scale", "export scale must be positive");
+    const html = HTML_FORMATS.has(format);
+    if (!html && !IMAGE_FORMATS.has(format)) throw new PenError("unsupported-format", `unsupported render format: ${format}`);
+    for (const warning of this.importWarnings) reportWarning(options, "library-unavailable", warning);
+    const targets = this.targets(ids, options);
+    if (html) {
+      for (const target of targets) for (const warning of target.warnings) warnings.add(warning);
+      const data = renderHtmlPage(targets, {
+        mode: format === "html-tailwind" ? "tailwind" : "css",
         resolveAsset: this.resolveAsset.bind(this),
         includeLayerNames: options.includeLayerNames ?? true,
         includeLayerIds: options.includeLayerIds ?? false,
         scaffold: options.includeHtmlScaffold ?? true,
-        warnings,
+        warnings, onDiagnostic,
       });
-      const file = path.resolve(outputPath ?? "export.html");
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, html);
-      written.push(file);
-      return written;
+      yield { id: null, format, data };
+      return;
     }
+    const pdf = format === "pdf";
+    const pages = [];
+    let produced = false;
+    for (const target of targets) {
+      const svgOptions = { scale: format === "svg" ? 1 : scale, warnings, onDiagnostic };
+      const rendered = pdf || !this.isEmpty(target) ? this.svgFor(target, svgOptions) : null;
+      if (!rendered?.width || !rendered.height) {
+        reportWarning(options, "empty-node", `skipped empty node ${target.id}`, { nodeId: target.id });
+        continue;
+      }
+      const { svg, width, height } = rendered;
+      if (pdf) {
+        const data = await rasterize(svg, "jpeg", quality);
+        const meta = await import("sharp").then((m) => m.default(data).metadata());
+        pages.push({ data, width, height, pixelWidth: meta.width, pixelHeight: meta.height });
+      } else {
+        const data = format === "svg" ? svg : await rasterize(svg, format, quality);
+        yield { id: target.id, format, data, width, height };
+      }
+      produced = true;
+    }
+    if (!produced) throw new PenError("nothing-to-render", pdf ? "nothing to export" : "nothing to export: the selected nodes are empty");
+    if (pdf) yield { id: null, format, data: imagesToPdf(pages) };
+  }
 
-    if (normalized === "pdf") {
-      const dir = outputFile ? path.dirname(outputFile) : path.resolve(outputPath ?? ".");
+  async exportNodes(ids, format, outputPath, options = {}) {
+    const normalized = normalizeExportFormat(format);
+    const html = HTML_FORMATS.has(normalized);
+    const outputFile = options.outputFile ? path.resolve(outputPath) : null;
+    if (!html && normalized !== "pdf" && outputFile && ids.length !== 1) {
+      throw new Error("a single export file requires exactly one target");
+    }
+    const dir = html ? path.dirname(path.resolve(outputPath ?? "export.html"))
+      : outputFile ? path.dirname(outputFile) : path.resolve(outputPath ?? ".");
+    const written = [];
+    const warnings = options.warnings ?? new Set();
+    for await (const { id, format: ext, data } of this.#render(ids, normalized, { ...options, warnings })) {
+      if (!outputFile && id !== null && !isSafeFileId(id)) throw new Error(`cannot use invalid node id as an export filename: ${id}`);
+      const file = html ? path.resolve(outputPath ?? "export.html") : outputFile ?? path.join(dir, `${id ?? "export"}.${ext}`);
       fs.mkdirSync(dir, { recursive: true });
-      const pages = [];
-      for (const target of this.targets(ids)) {
-        const { svg, width, height } = this.svgFor(target, { scale, warnings });
-        if (!width || !height) {
-          warnings.add(`skipped empty node ${target.id}`);
-          continue;
-        }
-        const jpeg = await rasterize(svg, "jpeg", quality);
-        const meta = await import("sharp").then((m) => m.default(jpeg).metadata());
-        pages.push({
-          data: jpeg,
-          width,
-          height,
-          pixelWidth: meta.width,
-          pixelHeight: meta.height,
-        });
-      }
-      if (!pages.length) throw new Error("nothing to export");
-      const pdf = imagesToPdf(pages);
-      const file = outputFile ?? path.join(dir, "export.pdf");
-      fs.writeFileSync(file, pdf);
-      written.push(file);
-      return written;
-    }
-
-    if (outputFile && ids.length !== 1) throw new Error("a single export file requires exactly one target");
-    const dir = outputFile ? path.dirname(outputFile) : path.resolve(outputPath ?? ".");
-    fs.mkdirSync(dir, { recursive: true });
-    const ext = normalized;
-    for (const target of this.targets(ids)) {
-      if (this.isEmpty(target)) {
-        warnings.add(`skipped empty node ${target.id}`);
-        continue;
-      }
-      const { svg, width, height } = this.svgFor(target, { scale: normalized === "svg" ? 1 : scale, warnings });
-      if (!width || !height) {
-        warnings.add(`skipped empty node ${target.id}`);
-        continue;
-      }
-      if (!outputFile && !isSafeFileId(target.id)) throw new Error(`cannot use invalid node id as an export filename: ${target.id}`);
-      const file = outputFile ?? path.join(dir, `${target.id}.${ext}`);
-      if (normalized === "svg") fs.writeFileSync(file, svg);
-      else fs.writeFileSync(file, await rasterize(svg, normalized, quality));
+      fs.writeFileSync(file, data);
       written.push(file);
     }
-    if (!written.length) throw new Error("nothing to export: the selected nodes are empty");
     return written;
   }
 
@@ -304,36 +310,15 @@ export class Session {
   }
 
   loadLibrary(id, file) {
-    if (!/^[\w.-]{1,128}$/.test(id) || id === "__proto__") throw new Error("invalid library alias");
+    checkLibraryAlias(id);
     if (path.extname(file) !== ".pen") throw new Error("a library must be a local .pen file");
     const stat = fs.statSync(file);
     if (!stat.isFile() || stat.size > 16 * 1024 * 1024) throw new Error("library must be a regular file up to 16 MB");
     const current = this.libraries.find((lib) => lib.id === id);
     if (current && current.uri !== file) throw new Error(`library alias already in use: ${id}`);
-    const libDoc = parseDocument(fs.readFileSync(file, "utf8"));
-    const all = new Map();
-    const walk = (node) => {
-      all.set(node.id, node);
-      for (const child of node.children ?? []) walk(child);
-    };
-    for (const page of libDoc.children) for (const node of page.children) walk(node);
-    const namespace = (node) => {
-      if (typeof node === "string" && node.startsWith("$") && Object.hasOwn(libDoc.variables ?? {}, node.slice(1))) return `$${id}:${node.slice(1)}`;
-      if (Array.isArray(node)) return node.map(namespace);
-      if (!node || typeof node !== "object") return node;
-      return Object.fromEntries(Object.entries(node).map(([key, value]) => [key,
-        key === "ref" && typeof value === "string" && all.has(value) ? `${id}:${value}` : namespace(value)]));
-    };
-    const components = [...all.values()].filter((node) => node.reusable || node.type === "variants");
-    const nodes = Object.fromEntries(components.map((node) => [`${id}:${node.id}`, namespace(node)]));
-    const variables = Object.fromEntries(Object.entries(libDoc.variables ?? {}).map(([name, value]) => [`${id}:${name}`, namespace(value)]));
-    this.doc.__libraries ??= { nodes: {}, variables: {} };
-    for (const key of current?.nodes ?? []) delete this.doc.__libraries.nodes[key];
-    for (const key of current?.variables ?? []) delete this.doc.__libraries.variables[key];
-    Object.assign(this.doc.__libraries.nodes, nodes);
-    Object.assign(this.doc.__libraries.variables, variables);
-    const entry = { id, uri: file, nodes: Object.keys(nodes), variables: Object.keys(variables) };
+    const entry = { ...attachLibrary(this.doc, id, fs.readFileSync(file, "utf8")), uri: file };
     this.libraries = [...this.libraries.filter((lib) => lib.id !== id), entry];
+    this.cache = null;
     return entry;
   }
 

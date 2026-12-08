@@ -1,8 +1,11 @@
 // Public entry point for programmatic use.
 export { Session } from "./session.mjs";
-export { createDocument, parseDocument, serializeDocument } from "./doc.mjs";
-export { layoutDocument, layoutTree } from "./layout.mjs";
+export * from "./core.mjs";
+export { assetInventory, describeAsset } from "./assets.mjs";
 export { renderPageSvg } from "./svg.mjs";
 export { readSkill } from "./tools.mjs";
 export { createRunner } from "./execute.mjs";
-export { main } from "./cli.mjs";
+// Legacy programmatic entrypoint; importing Peen does not load the CLI.
+export async function main(argv) {
+  return (await import("./cli.mjs")).main(argv);
+}

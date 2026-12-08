@@ -1,6 +1,7 @@
 // HTML export: absolute-positioned DOM mirroring the laid-out page.
 import { parseColor, toCssColor } from "./color.mjs";
 import { resolveFillImage } from "./media.mjs";
+import { reportWarning } from "./diagnostics.mjs";
 import { familyScale, normalizeWeight } from "./metrics.mjs";
 
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -83,7 +84,8 @@ function emit(ln, mode, options, warnings) {
 
   if (node.type === "text") {
     const color = firstColor(node.fill);
-    if (!color) warnings.add(`text ${node.id} has no supported fill and is invisible`);
+    if (!color) reportWarning({ warnings, onDiagnostic: options.onDiagnostic },
+      "text-fill-unavailable", `text ${node.id} has no supported fill and is invisible`, { nodeId: node.id });
     Object.assign(styles, {
       color: color ? toCssColor(color) : "transparent",
       fontFamily: `${JSON.stringify(String(node.fontFamily ?? "Inter"))}, ${familyScale(node.fontFamily) === 0.94 ? "Georgia, serif" : "Helvetica, Arial, sans-serif"}`,
@@ -112,7 +114,7 @@ function emit(ln, mode, options, warnings) {
   const radius = radiusOf(node);
   if (radius) styles.borderRadius = radius;
   if (image) {
-    const href = resolveFillImage(image.url, options.resolveAsset, node.id, warnings);
+    const href = resolveFillImage(image.url, options.resolveAsset, node.id, warnings, options.onDiagnostic);
     styles.backgroundImage = href ? `url("${href}")` : "none";
     styles.backgroundSize = image.mode === "stretch" ? "100% 100%" : image.mode === "contain" ? "contain" : "cover";
     styles.backgroundPosition = "center";
@@ -135,7 +137,8 @@ function emit(ln, mode, options, warnings) {
     return `<div${extra}${classAttr(styles, cls, mode)}><div style="padding:8px 12px;font:14px/20px Inter,sans-serif;color:#3a3a44;white-space:pre">${esc(node.content ?? "")}</div></div>`;
   }
   if (node.type === "path" && node.geometry) {
-    warnings.add(`path node ${node.id} exports as a box in HTML (SVG geometry is not converted)`);
+    reportWarning({ warnings, onDiagnostic: options.onDiagnostic },
+      "html-path-fallback", `path node ${node.id} exports as a box in HTML (SVG geometry is not converted)`, { nodeId: node.id });
   }
   const children = (ln.children ?? []).map((child) => emit(child, mode, options, warnings)).join("");
   return `<div${extra}${classAttr(styles, cls, mode)}>${children}</div>`;

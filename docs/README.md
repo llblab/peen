@@ -1,6 +1,6 @@
 # Working with saved PEN designs
 
-[Getting started](../README.md) covers installation for an agent or a terminal. For a hands-on example, [build a landing page](../skills/peen-bootstrap/guide/landing-page.md) or [implement a screen from a handoff](../skills/peen-bootstrap/guide/design-to-code.md).
+[Getting started](../README.md) covers installation. To work with documents in an application, see the [programmatic API](api.md). For a hands-on example, [build a landing page](../skills/peen-bootstrap/guide/landing-page.md) or [implement a screen from a handoff](../skills/peen-bootstrap/guide/design-to-code.md).
 
 ## From a file to a frame
 
@@ -22,7 +22,7 @@ See the [operation coverage map](workflows.md) for unsupported workflows and the
 
 ## What has been checked
 
-The test suite uses original fixtures for paged and flat designs, layer queries, component IDs, edits, rollback and rendering. Earlier tests round-tripped four local 2.8-format library canvases to structurally equal JSON and exported frames at the expected dimensions. A separate fontless Debian run verified readable glyphs on Node.js 22. These checks do not establish pixel parity with PEN.
+The test suite uses original fixtures for paged and flat designs, layer queries, component IDs, edits, rollback and rendering. It also installs the packed npm package in a separate consumer project, checks its TypeScript API, and runs its core without Node imports or globals. Earlier tests round-tripped four local 2.8-format library canvases to structurally equal JSON and exported frames at the expected dimensions. A separate fontless Debian run verified readable glyphs on Node.js 22. These checks do not establish pixel parity with PEN.
 
 ## Publishing from GitHub Actions
 

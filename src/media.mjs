@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import { types } from "node:util";
 import { localAssetPath } from "./files.mjs";
 import { staticSvg, MAX_SVG_BYTES } from "./static-svg.mjs";
+import { reportWarning } from "./diagnostics.mjs";
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const TYPES = new Map([
@@ -11,7 +13,7 @@ const TYPES = new Map([
 ]);
 const EXTENSIONS = new Map([...TYPES].map(([ext, mime]) => [mime, ext]));
 
-export function imageMedia(dir, url) {
+export function imageMedia(dir, url, readAsset) {
   if (typeof url !== "string" || !url) return { status: "missing", reason: "no image URL" };
   if (url.startsWith("data:")) {
     if (url.length > Math.ceil(MAX_BYTES / 3) * 4 + 128) return { status: "unsupported", reason: "image exceeds 8 MB" };
@@ -27,6 +29,17 @@ export function imageMedia(dir, url) {
   const ext = path.extname(url).slice(1).toLowerCase();
   const mime = TYPES.get(ext);
   if (!mime) return { status: "unsupported", reason: "unsupported image format" };
+  if (dir === null) {
+    try {
+      const bytes = readAsset?.(url.replace(/^\.\//, ""));
+      if (bytes == null) return { status: "missing", reason: "no bytes supplied for image" };
+      if (!types.isUint8Array(bytes)) return { status: "unsupported", reason: "image resolver must return Uint8Array bytes" };
+      if (bytes.byteLength > MAX_BYTES) return { status: "unsupported", reason: "image exceeds 8 MB" };
+      return { status: "available", mime, ext, size: bytes.byteLength, bytes: Buffer.from(bytes) };
+    } catch {
+      return { status: "missing", reason: "image bytes could not be read" };
+    }
+  }
   try {
     const file = localAssetPath(dir, url);
     const stat = fs.statSync(file, { throwIfNoEntry: false });
@@ -39,10 +52,11 @@ export function imageMedia(dir, url) {
 }
 
 export function readImageMedia(media) {
-  return media.embedded ? Buffer.from(media.encoded, "base64") : fs.readFileSync(media.file);
+  return media.bytes ? Buffer.from(media.bytes) : media.embedded ? Buffer.from(media.encoded, "base64") : fs.readFileSync(media.file);
 }
 
 function prefix(media) {
+  if (media.bytes) return media.bytes.subarray(0, 64);
   if (media.embedded) return Buffer.from(media.encoded.slice(0, 88), "base64");
   const head = Buffer.alloc(64);
   const fd = fs.openSync(media.file, "r");
@@ -82,9 +96,10 @@ export function previewImage(media, includeUri) {
   return includeUri ? { uri: `data:${media.mime};base64,${bytes.toString("base64")}` } : {};
 }
 
-export function resolveFillImage(url, resolve, nodeId, warnings) {
+export function resolveFillImage(url, resolve, nodeId, warnings, onDiagnostic) {
   let reason = "image unavailable";
   const uri = resolve?.(url, detail => { reason = detail; });
-  if (!uri) warnings.add(`image fill on ${nodeId}: ${reason}; inspect with peen assets`);
+  if (!uri) reportWarning({ warnings, onDiagnostic }, "image-unavailable",
+    `image fill on ${nodeId}: ${reason}; inspect with peen assets`, { nodeId, property: "fill" });
   return uri;
 }

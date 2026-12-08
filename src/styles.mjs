@@ -76,8 +76,8 @@ export function listStyles() {
 }
 
 export function getStyle(name, params = {}) {
+  if (!Object.hasOwn(STYLES, name)) throw new Error(`unknown style "${name}"; call get_style without a name to list them`);
   const style = STYLES[name];
-  if (!style) throw new Error(`unknown style "${name}"; call get_style without a name to list them`);
   const resolved = structuredClone(style);
   for (const [key, def] of Object.entries(style.params ?? {})) {
     const value = params?.[key] ?? def.default;

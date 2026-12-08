@@ -1,5 +1,6 @@
 // .pen document model: parsing, node addressing, mutations and component instances.
-import { findNode, findParent, uniqueId } from "./ids.mjs";
+import { findNode, findParent, uniqueId, walk } from "./ids.mjs";
+import { PenError } from "./diagnostics.mjs";
 
 export { findNode, findParent };
 
@@ -31,35 +32,63 @@ export function createDocument() {
   };
 }
 
+function checkTree(roots, checkId, depth = 0) {
+  let nodes = 0;
+  function check(node, level) {
+    if (++nodes > 10000 || level > 96) throw new PenError("document-limit", "document exceeds the file tree limit");
+    if (!node || typeof node !== "object" || Array.isArray(node) || typeof node.type !== "string" || !node.type) {
+      throw new PenError("invalid-node", "invalid node in document tree");
+    }
+    if (node.type === "page" && level > 0) throw new PenError("invalid-node", "pages cannot be nested into nodes");
+    checkId?.(node);
+    if (node.children !== undefined && !Array.isArray(node.children)) {
+      throw new PenError("invalid-node", "node children must be an array", { nodeId: node.id });
+    }
+    for (const child of node.children ?? []) check(child, level + 1);
+  }
+  for (const node of roots) check(node, depth);
+}
+
+function checkId(id) {
+  if (typeof id !== "string" || !id || id === "document" || id.includes("/")) {
+    throw new PenError("invalid-node-id", "invalid node id");
+  }
+}
+
 export function parseDocument(text) {
-  const data = typeof text === "string" ? JSON.parse(text) : structuredClone(text);
-  if (!data || typeof data !== "object" || !Array.isArray(data.children)) {
-    throw new Error("not a .pen document: missing children array");
+  let data;
+  if (typeof text === "string") {
+    try { data = JSON.parse(text); }
+    catch (error) {
+      // Preserve SyntaxError for existing callers of parseDocument.
+      throw Object.assign(error, { code: "invalid-json" });
+    }
+  } else {
+    try { data = structuredClone(text); }
+    catch (cause) {
+      throw new PenError("invalid-document", "not a .pen document: input cannot be cloned", { cause });
+    }
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.children)) {
+    throw new PenError("invalid-document", "not a .pen document: missing children array");
   }
   // Internal fields are owned by Peen, not by the input document.
   delete data.__flatCanvas;
   delete data.__libraries;
   const original = data.children;
   const pageCount = original.filter((node) => node?.type === "page").length;
-  if (pageCount && pageCount !== original.length) throw new Error("document root mixes pages with layers");
+  if (pageCount && pageCount !== original.length) throw new PenError("mixed-root", "document root mixes pages with layers");
   if (!data.version) data.version = DOC_VERSION;
   const ids = new Set();
   const missing = [];
-  let nodes = 0;
-  function check(node, depth) {
-    if (++nodes > 10000 || depth > 96) throw new Error("document exceeds the file tree limit");
-    if (!node || typeof node.type !== "string" || !node.type) throw new Error("invalid node in document tree");
-    if (node.type === "page" && depth > 0) throw new Error("pages cannot be nested into nodes");
+  checkTree(original, (node) => {
     if (!node.id) missing.push(node);
     else {
-      if (typeof node.id !== "string" || node.id === "document" || node.id.includes("/")) throw new Error("invalid node id");
-      if (ids.has(node.id)) throw new Error(`duplicate node id: ${node.id}`);
+      checkId(node.id);
+      if (ids.has(node.id)) throw new PenError("duplicate-node-id", `duplicate node id: ${node.id}`, { nodeId: node.id });
       ids.add(node.id);
     }
-    if (node.children !== undefined && !Array.isArray(node.children)) throw new Error("node children must be an array");
-    for (const child of node.children ?? []) check(child, depth + 1);
-  }
-  for (const node of original) check(node, 0);
+  });
   for (const node of missing) {
     node.id = uniqueId(null, ids);
     ids.add(node.id);
@@ -73,12 +102,15 @@ export function parseDocument(text) {
   return data;
 }
 
-export function serializeDocument(doc) {
+export function documentData(doc) {
   if (doc.__flatCanvas && (doc.children.length !== 1 || doc.children[0].type !== "page")) {
-    throw new Error("a legacy flat .pen file can hold only one page");
+    throw new PenError("invalid-flat-canvas", "a legacy flat .pen file can hold only one page");
   }
-  const data = doc.__flatCanvas ? { ...doc, children: doc.children[0].children ?? [] } : doc;
-  return `${JSON.stringify(stripInternal(data), null, 2)}\n`;
+  return stripInternal(doc.__flatCanvas ? { ...doc, children: doc.children[0].children ?? [] } : doc);
+}
+
+export function serializeDocument(doc) {
+  return `${JSON.stringify(documentData(doc), null, 2)}\n`;
 }
 
 export function stripInternal(value) {
@@ -111,19 +143,23 @@ export function validateSizing(data, via = "node") {
   for (const axis of ["width", "height"]) {
     const value = data[axis];
     if (typeof value === "string" && /%|vh|vw|calc\(/.test(value)) {
-      throw new Error(`${via}: ${axis} "${value}" is not supported; use a number, fill_container or fit_content`);
+      throw new PenError("invalid-edit", `${via}: ${axis} "${value}" is not supported; use a number, fill_container or fit_content`);
     }
   }
   if (data.alignItems && !["start", "center", "end"].includes(data.alignItems)) {
-    throw new Error(`${via}: alignItems "${data.alignItems}" is not supported`);
+    throw new PenError("invalid-edit", `${via}: alignItems "${data.alignItems}" is not supported`);
   }
-  if (data.margin !== undefined) throw new Error(`${via}: "margin" is not supported; use padding on the parent`);
+  if (data.margin !== undefined) throw new PenError("invalid-edit", `${via}: "margin" is not supported; use padding on the parent`);
   return data;
 }
 
 /** Resolve an id or an instance path ("instanceId/childId/..."). */
 export function resolvePath(doc, path) {
-  if (typeof path !== "string" || !path) throw new Error("path must be a non-empty node id string");
+  return locatePath(doc, path);
+}
+
+function locatePath(doc, path, onScope) {
+  if (typeof path !== "string" || !path) throw new PenError("invalid-node-id", "path must be a non-empty node id string");
   const segments = path.split("/");
   if (segments.length === 1) {
     if (path === "document") return { node: doc, parent: null, index: -1, isDocument: true };
@@ -131,22 +167,25 @@ export function resolvePath(doc, path) {
     if (hit) return hit;
     const libNode = lookup(doc, path);
     if (libNode) return { node: libNode, parent: null, index: -1, library: true };
-    throw new Error(`node not found: ${path}`);
+    throw new PenError("node-not-found", `node not found: ${path}`, { nodeId: path });
   }
   const root = findParent(doc, segments[0]);
-  if (!root) throw new Error(`node not found: ${segments[0]}`);
-  let current = root.node;
-  const rel = [];
-  for (let i = 1; i < segments.length; i++) {
+  if (!root) throw new PenError("node-not-found", `node not found: ${segments[0]}`, { nodeId: segments[0] });
+  return locateDescendant(doc, root.node, segments.slice(1), onScope);
+}
+
+function locateDescendant(doc, root, segments, onScope) {
+  let current = root;
+  for (const [i, id] of segments.entries()) {
     const expanded = expandNode(doc, current);
-    const child = findNode(expanded, segments[i]);
-    if (!child) {
-      throw new Error(`node not found inside instance: ${segments.slice(0, i + 1).join("/")}`);
+    if (current.type === "ref") onScope?.(expanded);
+    current = findNode(expanded, id);
+    if (!current) {
+      const nodeId = [root.id, ...segments.slice(0, i + 1)].join("/");
+      throw new PenError("node-not-found", `node not found inside instance: ${nodeId}`, { nodeId });
     }
-    rel.push(segments[i]);
-    current = child;
   }
-  return { node: current, parent: null, index: -1, instance: { refNode: root.node, relPath: rel.join("/") } };
+  return { node: current, parent: null, index: -1, instance: { refNode: root, relPath: segments.join("/") } };
 }
 
 /**
@@ -189,7 +228,7 @@ function applyRefOverrides(refNode, component) {
     if (key.startsWith(INTERNAL_PREFIX)) continue;
     selfProps[key] = value;
   }
-  Object.assign(root, selfProps);
+  Object.assign(root, cloneKeepIds(selfProps));
   root.__instanceOf = refNode.ref;
   root.__instanceRootId = refNode.id;
   if (!root.id) root.id = refNode.id;
@@ -221,6 +260,9 @@ function applyDescendantOverride(root, key, override) {
     if (!target) return;
   }
   const patch = cloneKeepIds(override);
+  if (patch.type || Object.hasOwn(patch, "children")) {
+    checkTree([patch.type ? patch : { ...target, ...patch }], undefined, 1);
+  }
   if (patch.type) {
     patch.id ??= target.id;
     for (const prop of Object.keys(target)) delete target[prop];
@@ -249,7 +291,8 @@ export function variableValue(doc, name, theme, seen = new Set()) {
   const from = [doc.variables, doc.__libraries?.variables].find((vars) => vars && Object.hasOwn(vars, name));
   const def = from?.[name];
   if (!def) return undefined;
-  const values = Array.isArray(def.value) ? def.value : [{ value: def.value, theme: undefined }];
+  const values = Array.isArray(def.value) ? def.value.filter((entry) => entry && Object.hasOwn(entry, "value"))
+    : [{ value: def.value, theme: undefined }];
   if (!values.length) return undefined;
   let best;
   let bestScore = -1;
@@ -278,7 +321,7 @@ export function resolveValue(doc, value, theme, kind) {
   return { value };
 }
 
-/** Resolve every `$var` in a node subtree; returns { node, missing[] }. */
+/** Copy a subtree with variables substituted; collect unresolved names in missing. */
 export function resolveVariables(doc, node, theme, missing = new Set()) {
   const localTheme = themeContext(theme, node.theme);
   const out = {};
@@ -320,20 +363,29 @@ export function setVariables(doc, variables, replace = false) {
   const next = replace ? {} : { ...(doc.variables ?? {}) };
   const themes = { ...(doc.themes ?? {}) };
   for (const [name, def] of Object.entries(variables ?? {})) {
-    if (!name || name.startsWith("$") || name === "__proto__") throw new Error(`invalid variable name: ${name}`);
+    if (!name || name.startsWith("$") || name === "__proto__") throw new PenError("invalid-edit", `invalid variable name: ${name}`);
     if (!def || typeof def !== "object" || Array.isArray(def)) {
-      throw new Error(`variable "${name}" must be an object with type and value`);
+      throw new PenError("invalid-edit", `variable "${name}" must be an object with type and value`);
     }
     if (!["color", "number", "string", "boolean"].includes(def.type)) {
-      throw new Error(`variable "${name}" has unsupported type "${def.type}"`);
+      throw new PenError("invalid-edit", `variable "${name}" has unsupported type "${def.type}"`);
     }
-    if (def.value === undefined) throw new Error(`variable "${name}" is missing value`);
+    if (def.value === undefined) throw new PenError("invalid-edit", `variable "${name}" is missing value`);
     const entries = Array.isArray(def.value) ? def.value : [{ value: def.value }];
     for (const entry of entries) {
-      for (const [axis, value] of Object.entries(entry.theme ?? {})) {
-        const list = new Set(themes[axis] ?? []);
-        list.add(value);
-        themes[axis] = [...list];
+      if (!entry || !["string", "number", "boolean"].includes(typeof entry.value)) {
+        throw new PenError("invalid-edit", `variable "${name}" needs a scalar value in each entry`);
+      }
+      const theme = entry.theme ?? {};
+      if (typeof theme !== "object" || Array.isArray(theme)) {
+        throw new PenError("invalid-edit", `variable "${name}" theme must be an object`);
+      }
+      for (const [axis, value] of Object.entries(theme)) {
+        const prior = Object.hasOwn(themes, axis) ? themes[axis] : [];
+        if (typeof value !== "string" || !Array.isArray(prior) || axis === "__proto__") {
+          throw new PenError("invalid-edit", `variable "${name}" has an invalid theme axis "${axis}"`);
+        }
+        themes[axis] = [...new Set([...prior, value])];
       }
     }
     next[name] = def;
@@ -355,11 +407,12 @@ export function newId(doc, taken) {
 }
 
 /** Give ids to a fresh subtree, returning the root id. */
-export function materialize(doc, data, taken) {
+export function materialize(doc, data, taken = new Set()) {
+  checkTree([data]);
   const node = cloneKeepIds(data);
   const assign = (n) => {
     n.id = uniqueId(doc, taken);
-    taken?.add(n.id);
+    taken.add(n.id);
     for (const child of n.children ?? []) assign(child);
   };
   assign(node);
@@ -367,43 +420,32 @@ export function materialize(doc, data, taken) {
 }
 
 export function insertNode(doc, parentPath, data, context = {}) {
-  if (!data || typeof data !== "object") throw new Error("Insert needs a node object");
-  if (Array.isArray(data)) throw new Error("Insert accepts a single node, not an array");
+  if (!data || typeof data !== "object") throw new PenError("invalid-edit", "Insert needs a node object");
+  if (Array.isArray(data)) throw new PenError("invalid-edit", "Insert accepts a single node, not an array");
   validateSizing(data, "Insert");
   const parent = parentPath === "document" || parentPath === undefined
     ? doc
-    : editTarget(doc, parentPath).node;
+    : editParent(doc, parentPath);
   if (parent !== doc) {
-    if (parent.type === "ref") throw new Error("cannot add children inside a component instance; edit the component instead");
-    if (!isContainer(parent)) throw new Error(`node type "${parent.type}" cannot have children`);
+    if (parent.type === "ref") throw new PenError("invalid-edit", "cannot add children inside a component instance; edit the component instead");
+    if (!isContainer(parent)) throw new PenError("invalid-edit", `node type "${parent.type}" cannot have children`);
   }
   const type = data.type;
   if (type === "page") {
-    if (parent !== doc) throw new Error("pages can only be inserted into the document");
-    if (doc.__flatCanvas) throw new Error("a legacy flat .pen file can hold only one page");
+    if (parent !== doc) throw new PenError("invalid-edit", "pages can only be inserted into the document");
+    if (doc.__flatCanvas) throw new PenError("invalid-edit", "a legacy flat .pen file can hold only one page");
     const page = materialize(doc, { type: "page", name: data.name ?? `Page ${doc.children.length + 1}`, ...data, children: data.children ?? [] }, context.taken);
     page.type = "page";
     doc.children.push(page);
     return page.id;
   }
-  if (!type || !NODE_TYPES.has(type)) throw new Error(`unknown node type "${type}"`);
-  if (parent === doc) throw new Error("only pages can be direct children of the document");
+  if (!type || !NODE_TYPES.has(type)) throw new PenError("invalid-edit", `unknown node type "${type}"`);
+  if (parent === doc) throw new PenError("invalid-edit", "only pages can be direct children of the document");
   if (type === "ref") {
-    if (!data.ref || typeof data.ref !== "string") throw new Error("a ref node needs a ref id");
+    if (!data.ref || typeof data.ref !== "string") throw new PenError("invalid-edit", "a ref node needs a ref id");
     const target = lookup(doc, data.ref);
-    if (!target) throw new Error(`ref target not found: ${data.ref}`);
-    if (containsNode(target, parent)) throw new Error("a component cannot contain an instance of itself");
-    const ref = cloneKeepIds(data);
-    ref.type = "ref";
-    ref.id = uniqueId(doc, context.taken);
-    context.taken?.add(ref.id);
-    defaultChildren(parent).push(ref);
-    return ref.id;
-  }
-  if (type === "variants") {
-    const variant = materialize(doc, data, context.taken);
-    defaultChildren(parent).push(variant);
-    return variant.id;
+    if (!target) throw new PenError("unresolved-ref-target", `ref target not found: ${data.ref}`);
+    if (containsNode(target, parent)) throw new PenError("invalid-edit", "a component cannot contain an instance of itself");
   }
   const node = materialize(doc, data, context.taken);
   defaultChildren(parent).push(node);
@@ -417,20 +459,31 @@ export function containsNode(root, node) {
 }
 
 function editTarget(doc, path) {
-  const hit = resolvePath(doc, path);
-  if (hit.library) throw new Error("imported library components are read-only; create an instance instead");
-  return hit;
+  let scope;
+  const hit = locatePath(doc, path, (root) => { scope = root; });
+  if (hit.library) throw new PenError("invalid-edit", "imported library components are read-only; create an instance instead");
+  if (hit.instance) {
+    if (!scope || hit.instance.refNode.type !== "ref") throw new PenError("invalid-edit", "instance path into a non-instance node");
+    if (hit.node.id === scope.id) throw new PenError("invalid-edit", "descendant id matches its instance root", { nodeId: path });
+  }
+  return scope ? { ...hit, scope } : hit;
+}
+
+function editParent(doc, path) {
+  const hit = editTarget(doc, path);
+  if (hit.instance) throw new PenError("invalid-edit", "cannot add children inside a component instance; edit the component instead");
+  return hit.node;
 }
 
 export function updateNode(doc, path, data) {
-  if (!data || typeof data !== "object") throw new Error("Update needs an object");
+  if (!data || typeof data !== "object") throw new PenError("invalid-edit", "Update needs an object");
   validateSizing(data, "Update");
   const hit = editTarget(doc, path);
-  if (hit.isDocument) throw new Error("cannot update the document root here; use SetVariables");
-  if (data.children !== undefined) throw new Error("Update cannot change children; use Replace for that");
+  if (hit.isDocument) throw new PenError("invalid-edit", "cannot update the document root here; use SetVariables");
+  if (data.children !== undefined) throw new PenError("invalid-edit", "Update cannot change children; use Replace for that");
   for (const forbidden of ["id", "type", "ref"]) {
     if (data[forbidden] !== undefined && String(data[forbidden]) !== String(hit.node[forbidden])) {
-      throw new Error(`Update cannot change the "${forbidden}" property`);
+      throw new PenError("invalid-edit", `Update cannot change the "${forbidden}" property`);
     }
   }
   const patch = { ...data };
@@ -439,67 +492,114 @@ export function updateNode(doc, path, data) {
   delete patch.ref;
   if (hit.instance) {
     const { refNode, relPath } = hit.instance;
-    if (refNode.type !== "ref") throw new Error("instance path into a non-instance node");
-    refNode.descendants = refNode.descendants ?? {};
-    const existing = refNode.descendants[relPath];
-    if (existing && typeof existing === "object" && !Array.isArray(existing)) {
-      refNode.descendants[relPath] = { ...existing, ...patch };
-    } else {
-      refNode.descendants[relPath] = { ...patch };
-    }
+    const existing = refNode.descendants?.[relPath];
+    const entry = existing && typeof existing === "object" && !Array.isArray(existing) ? { ...existing, ...patch } : patch;
+    applyInstanceEdit(doc, hit, patch, entry);
     return;
   }
   Object.assign(hit.node, patch);
 }
 
 export function replaceNode(doc, path, data) {
-  if (!data || typeof data !== "object") throw new Error("Replace needs a node object");
+  if (!data || typeof data !== "object") throw new PenError("invalid-edit", "Replace needs a node object");
   validateSizing(data, "Replace");
   const hit = editTarget(doc, path);
-  if (hit.isDocument) throw new Error("cannot replace the document");
-  const next = cloneKeepIds(data);
-  if (hit.instance) {
-    const { refNode, relPath } = hit.instance;
-    if (!next.type) next.type = hit.node.type;
-    refNode.descendants = refNode.descendants ?? {};
-    refNode.descendants[relPath] = next;
-    return hit.node.id;
-  }
+  if (hit.isDocument) throw new PenError("invalid-edit", "cannot replace the document");
+  if (hit.instance) return replaceInstanceDescendant(doc, hit, data);
   const parent = hit.parent ?? doc;
-  if ((parent === doc) !== (next.type === "page")) throw new Error("only pages can be direct children of the document");
-  const children = defaultChildren(parent);
-  const id = uniqueId(doc);
-  assignIds(doc, next, id);
-  children[hit.index] = next;
+  if ((parent === doc) !== (data.type === "page")) throw new PenError("invalid-edit", "only pages can be direct children of the document");
+  const next = materialize(doc, data);
+  if (next.type === "page") next.children ??= [];
+  defaultChildren(parent)[hit.index] = next;
   return next.id;
 }
 
-function assignIds(doc, node, forcedRootId) {
-  node.id = forcedRootId ?? uniqueId(doc);
-  for (const child of node.children ?? []) assignIds(doc, child);
+function replaceInstanceDescendant(doc, hit, data) {
+  const { scope } = hit;
+  const id = data.id ?? hit.node.id;
+  const next = { ...data, id, type: data.type || hit.node.type };
+  const taken = new Set([scope.id]);
+  // IDs live in the nearest instance's scope; the replaced subtree will be removed.
+  walk(scope, (node) => {
+    if (node === scope) return;
+    if (node.id === hit.node.id) return false;
+    taken.add(node.id);
+  });
+  checkTree([next], (node) => {
+    if (node.id == null) return;
+    checkId(node.id);
+    if (taken.has(node.id)) throw new PenError("duplicate-node-id", `duplicate node id: ${node.id}`, { nodeId: node.id });
+    taken.add(node.id);
+  }, 1);
+  const patch = cloneKeepIds(next);
+  walk(patch, (node) => {
+    if (node.id != null) return;
+    node.id = uniqueId(null, taken);
+    taken.add(node.id);
+  });
+  if (data.id == null) delete patch.id;
+  applyInstanceEdit(doc, hit, patch);
+  return id;
+}
+
+function applyInstanceEdit(doc, hit, patch, entry = patch) {
+  const { refNode, relPath } = hit.instance;
+  const id = patch.id ?? hit.node.id;
+  const descendants = { ...refNode.descendants, [relPath]: entry };
+  const draft = { ...refNode, descendants };
+  const path = relPath.split("/");
+  path[path.length - 1] = id;
+
+  // Override keys are evaluated in order. Staging the edit must produce the
+  // same scope as editing the selected layer in the current expanded tree.
+  const expected = cloneKeepIds(hit.scope);
+  applyDescendantOverride(expected, hit.node.id, patch);
+  let actual;
+  const nodeId = `${refNode.id}/${relPath}`;
+  const unsafe = () => new PenError("invalid-edit", "edit would redirect existing instance overrides", { nodeId });
+  try {
+    locateDescendant(doc, draft, path, (root) => { actual = root; });
+  } catch (error) {
+    if (error instanceof PenError && error.code === "node-not-found") throw unsafe();
+    throw error;
+  }
+  if (!sameResolvedTree(actual, expected)) throw unsafe();
+  refNode.descendants = descendants;
+}
+
+function sameResolvedTree(left, right, ordered = false) {
+  if (left === right) return true;
+  if (!left || !right || typeof left !== "object" || typeof right !== "object" ||
+      Array.isArray(left) !== Array.isArray(right)) return false;
+  const leftKeys = Object.keys(left).filter((key) => !key.startsWith(INTERNAL_PREFIX));
+  const rightKeys = Object.keys(right).filter((key) => !key.startsWith(INTERNAL_PREFIX));
+  // Override keys are applied in order. Other object field order is incidental.
+  return leftKeys.length === rightKeys.length && leftKeys.every((key, index) =>
+    (ordered ? key === rightKeys[index] : Object.hasOwn(right, key)) &&
+    sameResolvedTree(left[key], right[key], key === "descendants"));
 }
 
 export function copyNode(doc, path, parentPath, override = {}, context = {}) {
   const source = resolvePath(doc, path);
-  if (source.isDocument) throw new Error("cannot copy the document");
-  if (source.instance) throw new Error("cannot copy a node inside a component instance; copy the instance instead");
+  if (source.isDocument) throw new PenError("invalid-edit", "cannot copy the document");
+  if (source.instance) throw new PenError("invalid-edit", "cannot copy a node inside a component instance; copy the instance instead");
   const node = source.node;
   const target = parentPath === undefined || parentPath === "document"
     ? (parentPath === "document" ? doc : source.parent ?? doc)
-    : editTarget(doc, parentPath).node;
-  if (target !== doc && !isContainer(target)) throw new Error(`node type "${target.type}" cannot have children`);
+    : editParent(doc, parentPath);
+  if (target !== doc && !isContainer(target)) throw new PenError("invalid-edit", `node type "${target.type}" cannot have children`);
   const extra = { ...override };
   delete extra.children;
   if (node.type === "page") {
-    if (target !== doc) throw new Error("pages can only be copied into the document");
-    if (doc.__flatCanvas) throw new Error("a legacy flat .pen file can hold only one page");
+    if (target !== doc) throw new PenError("invalid-edit", "pages can only be copied into the document");
+    if (doc.__flatCanvas) throw new PenError("invalid-edit", "a legacy flat .pen file can hold only one page");
     const page = cloneKeepIds({ ...node, ...extra, type: "page", children: [] });
     page.id = uniqueId(doc, context.taken);
     page.children = cloneSubtreeWithNewIds(doc, node.children ?? [], context.taken);
     doc.children.push(page);
     return page.id;
   }
-  if (target === doc) throw new Error("only pages can be direct children of the document");
+  if (target === doc) throw new PenError("invalid-edit", "only pages can be direct children of the document");
   const isReusable = node.reusable === true || (node.reusable && typeof node.reusable === "object") || node.type === "variants";
   const insideOwnComponent = node.reusable === true && containsNode(node, target);
   if (isReusable && !insideOwnComponent) {
@@ -510,6 +610,9 @@ export function copyNode(doc, path, parentPath, override = {}, context = {}) {
     return ref.id;
   }
   const copy = cloneKeepIds({ ...node, ...extra });
+  if (typeof copy.type !== "string" || !copy.type || copy.type === "page") {
+    throw new PenError("invalid-edit", "copy must remain a layer");
+  }
   copy.id = uniqueId(doc, context.taken);
   if (override.descendants) {
     copy.descendants = override.descendants;
@@ -534,20 +637,20 @@ export function cloneSubtreeWithNewIds(doc, children, taken) {
 
 export function moveNode(doc, path, parentPath, index) {
   const hit = editTarget(doc, path);
-  if (hit.isDocument) throw new Error("cannot move the document");
-  if (hit.instance) throw new Error("nodes inside a component instance cannot be moved");
+  if (hit.isDocument) throw new PenError("invalid-edit", "cannot move the document");
+  if (hit.instance) throw new PenError("invalid-edit", "nodes inside a component instance cannot be moved");
   const node = hit.node;
   const oldParent = hit.parent ?? doc;
   const sameParent = parentPath === undefined || parentPath === null;
-  const newParent = sameParent ? oldParent : editTarget(doc, parentPath).node;
+  const newParent = sameParent ? oldParent : editParent(doc, parentPath);
   if (newParent !== doc && !isContainer(newParent)) {
-    throw new Error(`node type "${newParent.type}" cannot have children`);
+    throw new PenError("invalid-edit", `node type "${newParent.type}" cannot have children`);
   }
   if (newParent !== doc && containsNode(node, newParent)) {
-    throw new Error("cannot move a node into its own subtree");
+    throw new PenError("invalid-edit", "cannot move a node into its own subtree");
   }
-  if (newParent === doc && node.type !== "page") throw new Error("only pages can be children of the document");
-  if (newParent !== doc && node.type === "page") throw new Error("pages cannot be nested into nodes");
+  if (newParent === doc && node.type !== "page") throw new PenError("invalid-edit", "only pages can be children of the document");
+  if (newParent !== doc && node.type === "page") throw new PenError("invalid-edit", "pages cannot be nested into nodes");
   const from = defaultChildren(oldParent);
   const at = from.indexOf(node);
   if (at >= 0) from.splice(at, 1);
@@ -558,13 +661,12 @@ export function moveNode(doc, path, parentPath, index) {
 
 export function deleteNode(doc, path) {
   const hit = editTarget(doc, path);
-  if (hit.isDocument) throw new Error("cannot delete the document");
+  if (hit.isDocument) throw new PenError("invalid-edit", "cannot delete the document");
   if (hit.instance) {
     // Deleting inside an instance is expressed as disabling the descendant.
     const { refNode, relPath } = hit.instance;
-    refNode.descendants = refNode.descendants ?? {};
-    const existing = refNode.descendants[relPath];
-    refNode.descendants[relPath] = { ...(existing ?? {}), enabled: false };
+    const patch = { enabled: false };
+    applyInstanceEdit(doc, hit, patch, { ...refNode.descendants?.[relPath], ...patch });
     return;
   }
   const parent = hit.parent ?? doc;

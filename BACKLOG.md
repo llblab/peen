@@ -1,10 +1,10 @@
 # Open work
 
-Goal: `peen` is a standalone local CLI for working with saved `.pen` files from an existing agent. One installable `peen-bootstrap` skill is the entrypoint. No UI, MCP server, built-in model loop, PEN account or live selection is required.
+Goal: Peen is a standalone library and CLI for native PEN documents. The CLI works on saved files and remains usable by any agent through the `peen-bootstrap` skill. Neither entry point requires a PEN account or live editor.
 
 ## Next release gate
 
-- **First trusted publication (maintainer)** — Configure [the npm trusted publisher and GitHub environment](docs/README.md#publishing-from-github-actions), then push the stable tag. Confirm that the tag run publishes the exact package to npm and creates the GitHub Release.
+- **Publish 0.2.0 (maintainer)** — Land the candidate on `main` and push `v0.2.0` using the [existing GitHub Actions release workflow](docs/README.md#publishing-from-github-actions). Confirm the GitHub Release and verify the npm package's `gitHead` against the tagged commit.
 
 ## Other open work
 
