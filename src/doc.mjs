@@ -265,7 +265,7 @@ export function expandResolvedRef(refNode, component, trace) {
           if (Object.hasOwn(child, "id")) added.push(child.id);
           if (Array.isArray(child.children)) for (const grandchild of child.children) pending.push(grandchild);
         }
-        if (added.some(id => id === root.id || findNode(root, id, trace.visit) && !findNode(target, id, trace.visit))) invalidOverride(trace, key);
+        if (added.some(id => id === root.id || findNode(root, id, trace.visit))) invalidOverride(trace, key);
         retired.add(target);
       }
       const fields = assigned.get(target) ?? new Set();
