@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Add a standalone draft of the Skill Execution Contract (SXC), with English and Russian cheatsheets and a README introduction. CLI commands and the library API are unchanged.
+
 ## 0.2.0
 
 - Use the typed `@divlet/peen/core` entry point to read and edit PEN data in memory, resolve components, libraries and variables, and compute layer geometry with structured diagnostics. Legacy flat canvases still round-trip in their native shape.

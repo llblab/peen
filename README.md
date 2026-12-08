@@ -46,6 +46,14 @@ Install `@divlet/peen` in your application. Import `@divlet/peen/core` for platf
 
 Start with the [programmatic API and examples](docs/api.md).
 
+## Skill Execution Contract (SXC)
+
+Peen uses the pattern described by the proposed [Skill Execution Contract](docs/sxc.md): `peen-bootstrap` teaches the workflow, and the same CLI runs with or without the skill.
+
+![SXC cheatsheet: SKILL.md and a standalone CLI, the operating lifecycle, and a self-sufficiency test](docs/sxc-cheatsheet-en.png)
+
+[Русская шпаргалка (PNG)](docs/sxc-cheatsheet-ru.png)
+
 [Formats and compatibility](docs/README.md) · [Implement a screen from a design](skills/peen-bootstrap/guide/design-to-code.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
 For contributors: run `npm ci` and `npm test` from a checkout. `AGENTS.md` covers project conventions; `BACKLOG.md` lists open work.

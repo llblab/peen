@@ -1,7 +1,7 @@
 {
   "name": "@divlet/peen",
   "publishConfig": { "access": "public" },
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Standalone library and CLI for inspecting, editing and rendering PEN designs",
   "license": "MIT",
   "repository": {

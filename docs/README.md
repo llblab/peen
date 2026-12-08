@@ -1,6 +1,6 @@
 # Working with saved PEN designs
 
-[Getting started](../README.md) covers installation. To work with documents in an application, see the [programmatic API](api.md). For a hands-on example, [build a landing page](../skills/peen-bootstrap/guide/landing-page.md) or [implement a screen from a handoff](../skills/peen-bootstrap/guide/design-to-code.md).
+[Getting started](../README.md) covers installation. To work with documents in an application, see the [programmatic API](api.md). The [Skill Execution Contract draft](sxc.md) describes the portable skill-and-CLI pattern. For a hands-on example, [build a landing page](../skills/peen-bootstrap/guide/landing-page.md) or [implement a screen from a handoff](../skills/peen-bootstrap/guide/design-to-code.md).
 
 ## From a file to a frame
 
