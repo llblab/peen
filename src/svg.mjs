@@ -3,6 +3,7 @@ import { parseColor, toCssColor } from "./color.mjs";
 import { resolveFillImage } from "./media.mjs";
 import { PenError, reportWarning } from "./diagnostics.mjs";
 import { polygonPath as roundedPolygonPath } from "./polygon.mjs";
+import { pathViewBox } from "./path-geometry.mjs";
 import { meshWorkBudget, renderMeshPaint } from "./mesh.mjs";
 import { normalizeWeight, familyScale } from "./metrics.mjs";
 import { resolveIcon, inkForIcon, iconLicenseMetadata } from "./icons.mjs";
@@ -190,24 +191,26 @@ function ellipsePath(w, h, node) {
 }
 
 function polygonPath(w, h, node, ctx) {
-  if (w < 1e-6 || h < 1e-6) return "M0 0Z";
+  if (w <= 0 || h <= 0) return "M0 0Z";
   const count = Math.max(3, Math.min(200, Math.round(Number(node.polygonCount) || 3)));
   try { return roundedPolygonPath(w, h, count, node.cornerRadius ?? 0); }
   catch (error) {
     if (!(error instanceof PenError) || error.code !== "unsupported-polygon") throw error;
     reportWarning(ctx, "polygon-corner-fallback", `polygon ${node.id} uses unsupported corner geometry`, { nodeId: node.id, property: "cornerRadius" });
-    return w <= 1e9 && h <= 1e9 ? roundedPolygonPath(w, h, count) : "M0 0Z";
+    return w >= 1e-6 && h >= 1e-6 && w <= 1e9 && h <= 1e9 ? roundedPolygonPath(w, h, count) : "M0 0Z";
   }
 }
 
 function pathShape(node, ln, ctx) {
   const source = String(node.geometry ?? "");
   const geometry = esc(source);
-  let vb = node.viewBox;
-  if (!Array.isArray(vb) || vb.length !== 4 || vb.some((v) => !Number.isFinite(Number(v)))) {
-    vb = estimatePathBBox(source);
+  let vb;
+  try { vb = pathViewBox(source, node.viewBox); }
+  catch (error) {
+    if (!(error instanceof PenError) || error.code !== "unsupported-path") throw error;
+    reportWarning(ctx, "path-bounds-fallback", `path ${node.id} has unsupported geometry or bounds; not scaling the path`, { nodeId: node.id, property: "geometry" });
+    return { d: geometry, transform: null };
   }
-  if (!vb) return { d: geometry, transform: null };
   const [vx, vy, vw, vh] = vb.map(Number);
   if (!vw || !vh) return { d: geometry, transform: null };
   const sx = ln.width / vw;
@@ -219,33 +222,11 @@ function pathShape(node, ln, ctx) {
 }
 
 export function estimatePathBBox(d) {
-  const tokens = String(d).match(/[a-zA-Z]|-?\d*\.?\d+(?:e[-+]?\d+)?/g);
-  if (!tokens) return null;
-  const xs = [];
-  const ys = [];
-  let i = 0;
-  // Walk coordinate pairs naively: numbers alternate x/y for most commands.
-  let expectX = true;
-  for (const token of tokens) {
-    if (/^[a-zA-Z]$/.test(token)) {
-      expectX = true;
-      continue;
-    }
-    const n = Number(token);
-    if (!Number.isFinite(n)) continue;
-    if (expectX) xs.push(n);
-    else ys.push(n);
-    expectX = !expectX;
-    i++;
+  try { return pathViewBox(d); }
+  catch (error) {
+    if (!(error instanceof PenError) || error.code !== "unsupported-path") throw error;
+    return null;
   }
-  if (xs.length < 2 || ys.length < 2) return null;
-  const minX = Math.min(...xs);
-  const maxX = Math.max(...xs);
-  const minY = Math.min(...ys);
-  const maxY = Math.max(...ys);
-  const width = Math.max(maxX - minX, 0.0001);
-  const height = Math.max(maxY - minY, 0.0001);
-  return [minX, minY, width, height];
 }
 
 // ---------------------------------------------------------------------- paint

@@ -1,6 +1,8 @@
 {
   "name": "@divlet/peen",
-  "publishConfig": { "access": "public" },
+  "publishConfig": {
+    "access": "public"
+  },
   "version": "0.2.1",
   "description": "Standalone library and CLI for inspecting, editing and rendering PEN designs",
   "license": "MIT",
@@ -45,7 +47,8 @@
     "@iconify-json/lucide": "1.2.163",
     "quickjs-emscripten": "0.32.0",
     "saxes": "6.0.0",
-    "sharp": "^0.35.6"
+    "sharp": "^0.35.6",
+    "svg-pathdata": "7.2.0"
   },
   "devDependencies": {
     "typescript": "5.9.3"

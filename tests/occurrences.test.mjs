@@ -55,11 +55,35 @@ test("occurrence expansion refuses dangling, ambiguous and cyclic references", (
   for (const [descendants, nodeId] of [
     [{ "nested/missing": { content: "bad" } }, "use/nested/missing"],
     [{ nested: { type: "rectangle", id: "replacement" }, "nested/label": { content: "bad" } }, "use/nested/label"],
-    [{ "nested/label": { id: "muted", type: "rectangle" } }, "use/nested/muted"],
+    [{ "nested/label": { id: "muted", type: "rectangle" } }, "use/nested/label"],
   ]) assert.throws(() => resolveOccurrences(design([card, wrapper, { ...ref, descendants }], ink)), { code: "invalid-override", nodeId });
   assert.throws(() => resolveOccurrences(design([ref])), { code: "unresolved-component", nodeId: "use" });
   const cyclic = { type: "frame", id: "component", children: [{ type: "ref", id: "back", ref: "component" }] };
   assert.throws(() => resolveOccurrences(design([cyclic])), { code: "cyclic-component" });
+});
+
+test("strict occurrence reads refuse reusing a sibling ID regardless of override order", () => {
+  const definition = { type: "frame", id: "def", children: [{ id: "a", type: "rectangle" }, { id: "b", type: "rectangle" }] };
+  const ref = { type: "ref", id: "use", ref: "def" };
+  const entries = [["a", { id: "b", type: "rectangle", width: 10 }], ["b", { id: "c", type: "rectangle", width: 20 }]];
+  for (const order of [entries, [...entries].reverse()]) {
+    const doc = design([definition, { ...ref, descendants: Object.fromEntries(order) }]);
+    assert.throws(() => resolveOccurrences(doc), { code: "invalid-override", nodeId: "use/a" });
+  }
+  assert.throws(() => resolveOccurrences(design([definition, { ...ref, descendants: { use: { id: "elsewhere", type: "text" } } }])), { code: "invalid-override", nodeId: "use/use" });
+  const nested = { ...definition, children: [{ type: "frame", id: "parent", children: [{ id: "leaf", type: "text" }] }] };
+  assert.throws(() => resolveOccurrences(design([nested, { ...ref, descendants: { leaf: { content: "bad" }, parent: { type: "text", id: "replacement" } } }])), { code: "invalid-override", nodeId: "use/leaf" });
+});
+
+test("occurrence lookup and resolved output are included in work bounds", () => {
+  const doc = parseDocument({ version: "2.26", children: [
+    { type: "page", id: "wide", children: Array.from({ length: 4000 }, (_, i) => ({ id: `source${i}`, type: "rectangle" })) },
+    { type: "page", id: "uses", children: Array.from({ length: 300 }, (_, i) => ({ id: `use${i}`, type: "ref", ref: "source0" })) },
+  ] });
+  assert.throws(() => resolveOccurrences(doc, { pages: [doc.children[1]] }), { code: "layout-limit", message: "occurrence lookups exceed the expansion budget" });
+  const variable = { long: { type: "string", value: "x".repeat(2 * 1024 * 1024) } };
+  const layers = Array.from({ length: 20 }, (_, i) => ({ id: `label${i}`, type: "text", content: "$long" }));
+  assert.throws(() => resolveOccurrences(design(layers, variable)), { code: "layout-limit", message: "occurrence data exceeds the expansion budget" });
 });
 
 test("occurrence work is bounded before a large component clone is made", () => {

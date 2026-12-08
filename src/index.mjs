@@ -3,6 +3,8 @@ export { Session } from "./session.mjs";
 export * from "./core.mjs";
 export { assetInventory, describeAsset } from "./assets.mjs";
 export { renderPageSvg } from "./svg.mjs";
+export { pathViewBox } from "./path-geometry.mjs";
+export { resolveIcon, iconLicense } from "./icons.mjs";
 export { meshWorkBudget, renderMeshPaint } from "./mesh.mjs";
 export { readSkill } from "./tools.mjs";
 export { createRunner } from "./execute.mjs";

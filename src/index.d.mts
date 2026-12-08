@@ -1,6 +1,6 @@
 export * from "./core.mjs";
 import type {
-  DiagnosticOptions, LayoutPage, LayoutResult, LayoutTree, LibraryContents, PenDocument, PenPaint, PositionedNode,
+  DiagnosticOptions, LayoutPage, LayoutResult, LayoutTree, LibraryContents, PenDocument, PenNodeFields, PenPaint, PositionedNode,
 } from "./core.mjs";
 
 export interface FileSessionOptions {
@@ -125,6 +125,11 @@ export function describeAsset(record: AssetRecord): AssetDescription;
 export function renderPageSvg(page: { root: Pick<LayoutTree, "children">; width: number; height: number },
   options?: SvgOptions & { resolveAsset?: (url: string, onProblem: (reason: string) => void) => string | null | undefined }):
   { svg: string; width: number; height: number; warnings: Set<string> };
+export function pathViewBox(geometry: string, viewBox?: readonly number[]): [number, number, number, number];
+export interface IconGlyph { library: "lucide"; name: string; body: string; width: number; height: number }
+/** Look up the package-owned glyph and its geometry without applying a layer's ink or transform. */
+export function resolveIcon(node: Pick<PenNodeFields, "icon" | "library" | "iconFontName" | "iconFontFamily">): IconGlyph | null;
+export function iconLicense(): string;
 export interface MeshWorkBudget { pixels: number; triangles: number; samples: number }
 export interface MeshPaint extends Omit<PenPaint, "type" | "colors" | "enabled" | "opacity"> {
   type: "mesh_gradient";

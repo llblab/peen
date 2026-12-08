@@ -108,6 +108,7 @@ function expandForLayout(doc, node, theme, options, budget, refs = [], depth = 0
   const prefix = isInstance ? `${nodeId}/` : instance;
   const nextScope = isInstance ? `${authoredAddress}/` : authoredScope;
   if (trace) {
+    trace.reserve(out);
     if (trace.addresses.has(nodeId)) throw new PenError("invalid-override", `Duplicate effective occurrence address ${nodeId}`, { nodeId });
     trace.addresses.add(nodeId);
     const sourceId = reference?.definitionId ?? node.id;
@@ -429,8 +430,8 @@ export function resolveOccurrences(doc, { pages = doc.children, opaqueFields = [
   let units = 0, visits = 0;
   const trace = {
     addresses: new Set(), replaced: new WeakMap(), opaque: new Set(opaqueFields),
-    visit() {
-      if (++visits > 1_000_000) throw new PenError("layout-limit", "occurrence lookups exceed the expansion budget");
+    visit(count = 1) {
+      if ((visits += count) > 1_000_000) throw new PenError("layout-limit", "occurrence lookups exceed the expansion budget");
     },
     reserve(input) {
       const work = [[input, 0]];

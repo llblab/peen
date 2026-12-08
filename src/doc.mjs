@@ -239,44 +239,85 @@ export function expandResolvedRef(refNode, component, trace) {
   if (!root.id) root.id = refNode.id;
   root.id = refNode.id;
 
-  // Override keys are component descendant ids or id paths ("inner/child").
-  if (trace) {
-    const replaced = new Set(Object.entries(overrides).filter(([, patch]) => patch && typeof patch === "object" && (patch.type || Object.hasOwn(patch, "children"))).map(([key]) => key));
-    for (const key of Object.keys(overrides)) {
-      const segments = key.length > 2048 ? [] : key.split("/");
-      if (!segments.length || segments.length > 96 || segments.some(segment => !segment) || segments.some((_, index) => index > 0 && replaced.has(segments.slice(0, index).join("/")))) {
-        throw new PenError("invalid-override", `An override on ${key} overlaps a structural replacement or has an invalid address`, { nodeId: `${trace.address}/${key}` });
+  const entries = Object.entries(overrides);
+  if (trace && entries.length) {
+    // Strict readers only accept targets identifiable in the original component scope.
+    const plan = entries.map(([key, patch]) => [key, patch, overrideTarget(root, key, patch, trace)]);
+    const retired = new Set();
+    const assigned = new Map(), forwarded = new Map();
+    for (const [key, patch, { target, remaining }] of plan) {
+      if (remaining !== undefined) {
+        const paths = forwarded.get(target) ?? new Set();
+        if (paths.has(remaining)) invalidOverride(trace, key);
+        paths.add(remaining);
+        forwarded.set(target, paths);
+        continue;
+      }
+      if (retired.has(target)) invalidOverride(trace, key);
+      if (patch.type || Object.hasOwn(patch, "children")) {
+        if (assigned.has(target)) invalidOverride(trace, key);
+        if (patch.type && patch.id !== undefined && patch.id !== target.id && (patch.id === root.id || findNode(root, patch.id, trace.visit))) invalidOverride(trace, key);
+        retired.add(target);
+      }
+      const fields = assigned.get(target) ?? new Set();
+      for (const field of Object.keys(patch)) {
+        if (fields.has(field)) invalidOverride(trace, key);
+        fields.add(field);
+      }
+      assigned.set(target, fields);
+    }
+    const parents = new WeakMap();
+    for (const pending = [root]; pending.length;) {
+      const parent = pending.pop();
+      for (const child of parent.children ?? []) { trace.visit(); parents.set(child, parent); pending.push(child); }
+    }
+    for (const [key, , { target, remaining }] of plan) {
+      if (remaining !== undefined && (retired.has(target) || assigned.get(target)?.has("descendants"))) invalidOverride(trace, key);
+      for (let node = parents.get(target); node; node = parents.get(node)) {
+        trace.visit();
+        if (retired.has(node)) invalidOverride(trace, key);
       }
     }
-  }
-  for (const [key, override] of Object.entries(overrides)) {
-    applyDescendantOverride(root, key, override, trace);
+    for (const [key, patch, destination] of plan) applyDescendantOverride(key, patch, destination, trace);
+  } else {
+    // Legacy edits can deliberately address an ID produced by a preceding override.
+    for (const [key, patch] of entries) applyDescendantOverride(key, patch, overrideTarget(root, key, patch));
   }
   markInstanceTree(root, refNode.id);
   return root;
 }
 
-function applyDescendantOverride(root, key, override, trace) {
-  const invalid = () => { if (trace) throw new PenError("invalid-override", `Invalid descendant override ${key}`, { nodeId: `${trace.address}/${key}` }); };
-  if (!override || typeof override !== "object" || Array.isArray(override)) return invalid();
-  const segments = key.split("/");
+function invalidOverride(trace, key) {
+  if (trace) throw new PenError("invalid-override", `Invalid or overlapping descendant override ${key}`, { nodeId: `${trace.address}/${key}` });
+}
+
+function overrideTarget(root, key, override, trace) {
+  if (!override || typeof override !== "object" || Array.isArray(override)) return invalidOverride(trace, key);
+  const segments = trace && key.length > 2048 ? [] : key.split("/");
+  if (trace && (!segments.length || segments.length > 96 || segments.some(segment => !segment))) return invalidOverride(trace, key);
   let target = root;
   for (const [i, segment] of segments.entries()) {
-    if (target.type === "ref") {
-      // Let the nested ref resolve its own component (and variant) when expanded.
-      const remaining = segments.slice(i).join("/");
-      const descendants = target.descendants ?? {};
-      const previous = Object.hasOwn(descendants, remaining) ? descendants[remaining] : undefined;
-      const patch = cloneKeepIds(override);
-      target.descendants = { ...descendants, [remaining]: patch.type ? patch : { ...previous, ...patch } };
-      return;
-    }
-    if (target.id !== segment) target = findNode(target, segment, trace?.visit);
-    if (!target) return invalid();
+    if (target.type === "ref") return { target, remaining: segments.slice(i).join("/") };
+    if (target.id !== segment || (trace && target === root)) target = findNode(target, segment, trace?.visit);
+    if (!target) return invalidOverride(trace, key);
   }
+  return { target };
+}
+
+function applyDescendantOverride(key, override, destination, trace) {
+  if (!destination) return;
+  const { target, remaining } = destination;
   const patch = cloneKeepIds(override);
   if (trace) for (const prop of Object.keys(patch)) if (prop.startsWith(INTERNAL_PREFIX)) delete patch[prop];
-  if (trace && !patch.type && ["id", "ref"].some(key => Object.hasOwn(patch, key))) return invalid();
+  if (remaining !== undefined) {
+    // Let the nested ref resolve its own component (and variant) when expanded.
+    const descendants = target.descendants ?? {};
+    trace?.reserve(descendants);
+    const previous = Object.hasOwn(descendants, remaining) ? descendants[remaining] : undefined;
+    target.descendants = { ...descendants, [remaining]: patch.type ? patch : { ...previous, ...patch } };
+    return;
+  }
+  if (trace && !patch.type && ["id", "ref"].some(key => Object.hasOwn(patch, key))) return invalidOverride(trace, key);
   if (patch.type || Object.hasOwn(patch, "children")) {
     if (patch.type && trace) patch.id ??= target.id;
     checkTree([patch.type ? patch : { ...target, ...patch }], trace ? node => checkId(node.id) : undefined, 1);
@@ -569,10 +610,9 @@ function applyInstanceEdit(doc, hit, patch, entry = patch) {
   const path = relPath.split("/");
   path[path.length - 1] = id;
 
-  // Override keys are evaluated in order. Staging the edit must produce the
-  // same scope as editing the selected layer in the current expanded tree.
+  // Staging must produce the same scope as editing the selected layer in the current expanded tree.
   const expected = cloneKeepIds(hit.scope);
-  applyDescendantOverride(expected, hit.node.id, patch);
+  applyDescendantOverride(hit.node.id, patch, overrideTarget(expected, hit.node.id, patch));
   let actual;
   const nodeId = `${refNode.id}/${relPath}`;
   const unsafe = () => new PenError("invalid-edit", "edit would redirect existing instance overrides", { nodeId });

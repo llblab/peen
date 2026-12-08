@@ -33,10 +33,12 @@ export function inkForIcon(node) {
   return "currentColor";
 }
 
+export function iconLicense() {
+  return notice ??= readFileSync(new URL("./licenses/lucide.txt", import.meta.url), "utf8");
+}
+
 export function iconLicenseMetadata() {
-  notice ??= readFileSync(new URL("./licenses/lucide.txt", import.meta.url), "utf8")
-    .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-  return `<metadata>${notice}</metadata>`;
+  return `<metadata>${iconLicense().replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</metadata>`;
 }
 
 export function standaloneIcon(icon) {

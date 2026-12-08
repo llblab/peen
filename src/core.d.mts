@@ -114,7 +114,7 @@ export type DiagnosticCode =
   | "mesh-gradient-fallback" | "angular-gradient-fallback" | "polygon-corner-fallback"
   | "unsupported-shader-fill" | "stroke-width-fallback" | "stroke-alignment-fallback"
   | "unsupported-background-blur" | "unsupported-shader-effect"
-  | "text-fill-unavailable" | "html-path-fallback";
+  | "text-fill-unavailable" | "html-path-fallback" | "path-bounds-fallback";
 export interface PenDiagnostic {
   severity: "warning";
   code: DiagnosticCode;
@@ -127,7 +127,7 @@ export type PenErrorCode =
   | "duplicate-node-id" | "invalid-flat-canvas" | "node-not-found" | "layout-limit"
   | "invalid-library-alias" | "node-not-rendered" | "invalid-scale" | "unsupported-format" | "nothing-to-render"
   | "invalid-edit" | "invalid-override" | "unresolved-ref-target" | "unresolved-component" | "cyclic-component"
-  | "unsupported-polygon" | "unsupported-mesh" | "mesh-limit";
+  | "unsupported-polygon" | "unsupported-path" | "unsupported-mesh" | "mesh-limit";
 export class PenError extends Error {
   constructor(code: PenErrorCode, message: string, context?: { cause?: unknown; nodeId?: string });
   readonly code: PenErrorCode;

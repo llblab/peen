@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import { polygonPath } from "@divlet/peen/core";
-import { Session, meshWorkBudget, renderMeshPaint } from "@divlet/peen";
+import { Session, iconLicense, meshWorkBudget, pathViewBox, renderMeshPaint, resolveIcon } from "@divlet/peen";
 
 const mesh = () => ({ type: "mesh_gradient", columns: 2, rows: 2, colors: ["#f00", "#00f", "#f00", "#00f"] });
 const half = { x: 32, y: 32, width: 64, height: 64 };
@@ -28,7 +28,24 @@ test("rounded polygon geometry is shared by the public Core API and SVG renderin
   assert.ok((await render(node)).outputs[0].data.includes(`d="${expected}"`));
   assert.deepEqual(diagnostics, []);
   await render({ ...node, cornerRadius: [4, 5] });
-  assert.deepEqual(diagnostics.map(({ code, nodeId, property }) => [code, nodeId, property]), [["polygon-corner-fallback", "triangle", "cornerRadius"]]);
+  assert.doesNotMatch((await render({ ...node, width: 5e-7 })).outputs[0].data, /NaN/);
+  assert.match(polygonPath(1e-6, 1e-6, 3, 1), /A/);
+  assert.deepEqual(diagnostics.map(({ code, nodeId, property }) => [code, nodeId, property]), [
+    ["polygon-corner-fallback", "triangle", "cornerRadius"], ["polygon-corner-fallback", "triangle", "cornerRadius"],
+  ]);
+});
+
+test("path bounds use curve extrema and icon lookup exposes the SVG renderer's packaged glyph", async () => {
+  const path = "M0 0 C0 100 100 100 100 0";
+  assert.deepEqual(pathViewBox(path), [0, 0, 100, 75]);
+  assert.deepEqual(pathViewBox(path, [1, 2, 20, 40]), [1, 2, 20, 40]);
+  assert.throws(() => pathViewBox("M0 0 BAD"), { code: "unsupported-path" });
+  const icon = { type: "icon", id: "glyph", icon: "arrow-right", library: "lucide", width: 24, height: 24 };
+  const glyph = resolveIcon(icon);
+  assert.equal(glyph.height, 24);
+  assert.equal(resolveIcon({ ...icon, library: "external" }), null);
+  assert.match(iconLicense(), /Lucide/);
+  assert.ok((await Session.from(design(icon)).renderNodes([icon.id], "svg")).outputs[0].data.includes(glyph.body));
 });
 
 test("mesh raster keeps the channels and opacity; SVG composites the same image within the shape", async () => {

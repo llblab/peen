@@ -3,7 +3,7 @@ import { PenError } from './diagnostics.mjs';
 
 /** Top-first clockwise vertices on the bbox ellipse; circular fillets in authored pixel space. */
 export function polygonPath(width, height, count = 3, radius = 0) {
-  if (![width, height, count, radius].every(Number.isFinite) || width < 1e-6 || height < 1e-6 || width > 1e9 || height > 1e9 || !Number.isInteger(count) || count < 3 || count > 200 || radius < 0 || radius > 16384) throw new PenError('unsupported-polygon', 'Polygon requires positive bounded dimensions, 3–200 integer sides and a scalar radius from 0 to 16384.');
+  if (![width, height, count, radius].every(Number.isFinite) || width < 1e-6 || height < 1e-6 || width > 1e9 || height > 1e9 || !Number.isInteger(count) || count < 3 || count > 200 || radius < 0 || radius > 16384) throw new PenError('unsupported-polygon', 'Polygon requires dimensions from 0.000001 to 1e9, 3–200 integer sides and a scalar radius from 0 to 16384.');
   const vertices = Array.from({ length: count }, (_, i) => {
     const angle = -Math.PI / 2 + i * 2 * Math.PI / count;
     return [width / 2 * (1 + Math.cos(angle)), height / 2 * (1 + Math.sin(angle))];
